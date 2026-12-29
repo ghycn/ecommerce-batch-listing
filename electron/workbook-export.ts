@@ -8,6 +8,7 @@ import {
   douyinInstallation,
   DOUYIN_SALE_FIELDS,
   isDouyinProduct,
+  isJdProduct,
   isTaobaoProduct,
   newProduct,
 } from '../src/domain';
@@ -35,12 +36,14 @@ const builder = new XMLBuilder({
 const text = (cell: any) => String(cell?.is?.t?.['#text'] ?? cell?.is?.t ?? cell?.v ?? '');
 const column = (index: number) => String.fromCharCode(65 + index);
 const DOUYIN_WORKBOOK_TEMPLATE = '抖店商品资料模板.xlsx';
+const JD_WORKBOOK_TEMPLATE = '京东商品资料模板.xlsx';
 
 export function productWorkbookTemplate(product: Product, shops: Shop[]): string {
   if (isTaobaoProduct(product)) return '淘宝商品资料模板.xlsx';
   const shop =
     shops.find((item) => item.id === (product.shopId || product.collectionSource?.shopId)) ||
     shops.find((item) => item.name.trim() === product.expectedShop?.trim());
+  if (isJdProduct(product) || shop?.platform === 'jd') return JD_WORKBOOK_TEMPLATE;
   return isDouyinProduct(product) || shop?.platform === 'douyin'
     ? DOUYIN_WORKBOOK_TEMPLATE
     : '商品资料模板.xlsx';
@@ -74,7 +77,8 @@ export async function exportProductWorkbook(
   options?: { attributeHints?: Record<string, string>; fieldHints?: Record<string, string> },
 ) {
   const douyin = path.basename(template) === DOUYIN_WORKBOOK_TEMPLATE;
-  const taobao = !douyin && isTaobaoProduct(p);
+  const jd = path.basename(template) === JD_WORKBOOK_TEMPLATE || (!douyin && isJdProduct(p));
+  const taobao = !douyin && !jd && isTaobaoProduct(p);
   const zip = await JSZip.loadAsync(await fs.readFile(template));
   const shared = zip.file('xl/sharedStrings.xml')
     ? array(
@@ -169,13 +173,17 @@ export async function exportProductWorkbook(
     到店安装: p.install ? '是' : '否',
     到店安装类型: p.install ? (p.install.delivery === 'home' ? '配送到家' : '配送到店') : '',
     到店安装模板: p.install?.template || '',
-    发货地省份: p.taobao?.originProvince || '',
-    发货地城市: p.taobao?.originCity || '',
+    发货地省份: p.taobao?.originProvince || p.jd?.originProvince || '',
+    发货地城市: p.taobao?.originCity || p.jd?.originCity || '',
     提取方式: p.taobao?.extractWay || '',
     运费承担: p.taobao?.freightBearer || '',
     发货时间: p.taobao?.deliveryTime || '',
     上架时间: p.taobao?.shelfTime || '',
     '返点比例（%）': p.taobao?.auctionPoint || '',
+    包装清单: p.jd?.packListing || '商品本体×1',
+    '商品毛重（kg）': p.jd?.weight || '',
+    发货时效: jd ? p.jd?.deliveryTime || '48小时' : '',
+    上架方式: jd ? p.jd?.shelfTime || '放入待售' : '',
     是否测试素材: p.demo ? '是' : '否',
   };
   const douyinInfo: Record<string, string> = {};
@@ -209,7 +217,7 @@ export async function exportProductWorkbook(
         Number(row['@r']),
         1,
         info[label],
-        ['参考价（元）', '满2件折扣（折）', '返点比例（%）'].includes(label),
+        ['参考价（元）', '满2件折扣（折）', '返点比例（%）', '商品毛重（kg）'].includes(label),
       );
     if (options?.fieldHints?.[label]) {
       set(0, Number(row['@r']), 3, options.fieldHints[label]);
@@ -323,20 +331,28 @@ export async function exportProductWorkbook(
       s.options?.[1]?.value || '',
     ];
     const cells = taobao
-      ? [...values, s.group, s.stock, '']
-      : [
-          douyin ? s.code || '' : s.code || p.code || (p.skus.length === 1 ? p.skuCode : ''),
-          ...values,
-          s.group,
-          s.single,
-          s.stock,
-          '',
-        ];
+      ? [...values, s.group || s.single, s.stock, '']
+      : jd
+        ? [s.code || '', ...values, s.single || s.group, s.stock, '']
+        : [
+            douyin ? s.code || '' : s.code || p.code || (p.skus.length === 1 ? p.skuCode : ''),
+            ...values,
+            s.group,
+            s.single,
+            s.stock,
+            '',
+          ];
     cells.forEach((v, c) =>
-      set(1, i + 5, c, v || '', taobao ? [4, 5].includes(c) : [5, 6, 7].includes(c)),
+      set(
+        1,
+        i + 5,
+        c,
+        v || '',
+        taobao ? [4, 5].includes(c) : jd ? [5, 6].includes(c) : [5, 6, 7].includes(c),
+      ),
     );
     if (rimColumn >= 0) set(1, i + 5, rimColumn, s.rim || '');
-    if (s.image) await picture(1, i + 5, taobao ? 6 : 8, s.image);
+    if (s.image) await picture(1, i + 5, taobao ? 6 : jd ? 7 : 8, s.image);
   }
   const groups = taobao
     ? ([
@@ -346,18 +362,24 @@ export async function exportProductWorkbook(
         ['白底图', p.whiteBg || [], 1],
         ['卖点图', p.usp || [], 1],
       ] as const)
-    : douyin
+    : jd
       ? ([
-          ['轮播图', p.main, 5],
-          ['详情图', p.detail, 20],
-          ['3:4主图', p.threeToFour || [], 5],
+          ['1:1主图', p.main, 10],
           ['白底图', p.whiteBg || [], 1],
-          ['卖点图', p.usp || [], 1],
-        ] as const)
-      : ([
-          ['轮播图', p.main, 10],
           ['详情图', p.detail, 50],
-        ] as const);
+        ] as const)
+      : douyin
+        ? ([
+            ['轮播图', p.main, 5],
+            ['详情图', p.detail, 20],
+            ['3:4主图', p.threeToFour || [], 5],
+            ['白底图', p.whiteBg || [], 1],
+            ['卖点图', p.usp || [], 1],
+          ] as const)
+        : ([
+            ['轮播图', p.main, 10],
+            ['详情图', p.detail, 50],
+          ] as const);
   // 图片清单的「用途」通常只写在每组第一行（合并单元格），下面几行是空的。
   // 按行序把上一个用途补到空行，这样「轮播图 5 格 / 详情图 20 格」才都能对上。
   let lastLabel = '';
@@ -390,7 +412,9 @@ export async function exportProductWorkbook(
     // OOXML places dimension before views/columns/data, including templates without it.
     sheets[i].worksheet = {
       ...(sheetPr ? { sheetPr } : {}),
-      dimension: { '@ref': `A1:${i === 1 ? (taobao ? 'G' : 'I') : 'D'}${rows[i].at(-1)['@r']}` },
+      dimension: {
+        '@ref': `A1:${i === 1 ? (taobao ? 'G' : jd ? 'H' : 'I') : 'D'}${rows[i].at(-1)['@r']}`,
+      },
       ...remaining,
     };
     if (pictures[i].length) {

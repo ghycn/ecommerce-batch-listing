@@ -41,6 +41,7 @@ function formatCheckTime(iso?: string): string {
 function platformShortGlyph(platform: PlatformId): string {
   if (platform === 'pdd') return '拼';
   if (platform === 'taobao') return '淘';
+  if (platform === 'jd') return '京';
   return '抖';
 }
 

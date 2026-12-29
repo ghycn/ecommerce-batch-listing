@@ -1,6 +1,7 @@
 import { PddAdapter } from './pdd-adapter';
 import { TaobaoAdapter } from './taobao-adapter';
 import { DouyinAdapter } from './douyin-adapter';
+import { JdAdapter } from './jd-adapter';
 import { requireEnabledPlatform, platformMeta, type PlatformId } from '../../src/platforms';
 import type { PlatformAdapter } from '../execution';
 import type { PageFacts, PageRecovery, RecoveryResult } from '../agent-service';
@@ -74,9 +75,21 @@ export class PlatformRegistry {
       pdd: this.createRuntime('pdd'),
       taobao: this.createRuntime('taobao'),
       douyin: this.createRuntime('douyin'),
+      jd: this.createRuntime('jd'),
     };
   }
   private createRuntime(platform: PlatformId): PlatformRuntime {
+    if (platform === 'jd') {
+      const jd = new JdAdapter(this.userDataDirectory, this.decrypt, this.categoryAgent);
+      return {
+        id: 'jd',
+        portal: platformMeta('jd').portal,
+        adapter: jd,
+        verifyLogin: (shop, mode, onEvent) => jd.verifyLogin(shop, mode, onEvent),
+        inspectDiagnosis: (task, shop) => jd.inspectDiagnosis(task, shop),
+        recoverPage: (task, shop, action) => jd.recoverPage(task, shop, action),
+      };
+    }
     if (platform === 'taobao') {
       const taobao = new TaobaoAdapter(this.userDataDirectory, this.decrypt, this.categoryAgent);
       return {

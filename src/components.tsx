@@ -53,6 +53,7 @@ import {
   isLinkProduct,
   isTaobaoProduct,
   isDouyinProduct,
+  isJdProduct,
   missingSkuImages,
   shopCanLoginWithoutPassword,
   shopNeedsPassword,
@@ -210,7 +211,8 @@ export function Recognition({
       shops.find((s) => s.name.trim() === product.expectedShop.trim());
     if (shop) return normalizePlatform(shop.platform);
     if (isDouyinProduct(product)) return 'douyin';
-    return isTaobaoProduct(product) ? 'taobao' : 'pdd';
+    if (isTaobaoProduct(product)) return 'taobao';
+    return isJdProduct(product) ? 'jd' : 'pdd';
   };
   const [reviewIssues, setReviewIssues] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -1026,6 +1028,121 @@ export function Recognition({
                       .map(extraField)
                   )}
                 </div>
+                {isJdProduct(p) || p.jd ? (
+                  <>
+                    <div className="section-title">
+                      <h3>京东发品设置</h3>
+                    </div>
+                    <div className="field-grid">
+                      <label>
+                        包装清单
+                        <input
+                          aria-label="包装清单"
+                          value={p.jd?.packListing ?? '商品本体×1'}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            update((prev) => ({
+                              ...prev,
+                              jd: {
+                                packListing: value,
+                                deliveryTime: prev.jd?.deliveryTime || '48小时',
+                                shelfTime: prev.jd?.shelfTime || '放入待售',
+                                ...(prev.jd?.weight ? { weight: prev.jd.weight } : {}),
+                                ...(prev.jd?.originProvince
+                                  ? { originProvince: prev.jd.originProvince }
+                                  : {}),
+                                ...(prev.jd?.originCity ? { originCity: prev.jd.originCity } : {}),
+                              },
+                            }));
+                          }}
+                        />
+                      </label>
+                      <label>
+                        商品毛重（kg，选填）
+                        <input
+                          aria-label="商品毛重（kg）"
+                          value={p.jd?.weight ?? ''}
+                          placeholder="如 0.85"
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            update((prev) => ({
+                              ...prev,
+                              jd: {
+                                packListing: prev.jd?.packListing || '商品本体×1',
+                                deliveryTime: prev.jd?.deliveryTime || '48小时',
+                                shelfTime: prev.jd?.shelfTime || '放入待售',
+                                ...(prev.jd?.originProvince
+                                  ? { originProvince: prev.jd.originProvince }
+                                  : {}),
+                                ...(prev.jd?.originCity ? { originCity: prev.jd.originCity } : {}),
+                                weight: value,
+                              },
+                            }));
+                          }}
+                        />
+                      </label>
+                      <label>
+                        发货时效
+                        <select
+                          aria-label="京东发货时效"
+                          value={p.jd?.deliveryTime || '48小时'}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            update((prev) => ({
+                              ...prev,
+                              jd: {
+                                packListing: prev.jd?.packListing || '商品本体×1',
+                                deliveryTime: value,
+                                shelfTime: prev.jd?.shelfTime || '放入待售',
+                                ...(prev.jd?.weight ? { weight: prev.jd.weight } : {}),
+                                ...(prev.jd?.originProvince
+                                  ? { originProvince: prev.jd.originProvince }
+                                  : {}),
+                                ...(prev.jd?.originCity ? { originCity: prev.jd.originCity } : {}),
+                              },
+                            }));
+                          }}
+                        >
+                          {['24小时', '48小时', '72小时'].map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        上架方式
+                        <select
+                          aria-label="京东上架方式"
+                          value={p.jd?.shelfTime || '放入待售'}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            update((prev) => ({
+                              ...prev,
+                              jd: {
+                                packListing: prev.jd?.packListing || '商品本体×1',
+                                deliveryTime: prev.jd?.deliveryTime || '48小时',
+                                shelfTime: value,
+                                ...(prev.jd?.weight ? { weight: prev.jd.weight } : {}),
+                                ...(prev.jd?.originProvince
+                                  ? { originProvince: prev.jd.originProvince }
+                                  : {}),
+                                ...(prev.jd?.originCity ? { originCity: prev.jd.originCity } : {}),
+                              },
+                            }));
+                          }}
+                        >
+                          {p.jd?.shelfTime === '立即上架' && (
+                            <option disabled value="立即上架">
+                              立即上架（请改选）
+                            </option>
+                          )}
+                          {['放入待售', '保存草稿'].map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </>
+                ) : null}
                 {isStructuredProduct(p) ? (
                   <>
                     <div className="section-title">
@@ -1433,7 +1550,7 @@ export function ShopManagement({
                 }}
               >
                 <span className={`platform-icon platform-${id}`} aria-hidden="true">
-                  {id === 'pdd' ? '拼' : id === 'taobao' ? '淘' : '抖'}
+                  {id === 'pdd' ? '拼' : id === 'taobao' ? '淘' : id === 'jd' ? '京' : '抖'}
                 </span>
                 <span className="platform-entry-copy">
                   <strong>{item.label}</strong>
@@ -2735,7 +2852,13 @@ export function ShopPicker({
                 const platformId = normalizePlatform(shop.platform);
                 const shopMeta = platformMeta(platformId);
                 const platformGlyph =
-                  platformId === 'pdd' ? '拼' : platformId === 'taobao' ? '淘' : '抖';
+                  platformId === 'pdd'
+                    ? '拼'
+                    : platformId === 'taobao'
+                      ? '淘'
+                      : platformId === 'jd'
+                        ? '京'
+                        : '抖';
                 const boundId = shop.douyinShopId || (shop.mallId ? String(shop.mallId) : '');
                 const checked = selectedShops.some((s) => s.id === shop.id);
                 const linked = shop.browserProfile?.provider === 'order-collector';
@@ -3154,12 +3277,20 @@ function shopBindMeta(shop: Shop, platformId: PlatformId, boundId: string) {
   if (shop.loginObservation?.status === 'verified' || shop.boundAt) {
     return {
       bound: true,
-      label: platformId === 'taobao' ? '已核对千牛身份' : '已核对登录',
+      label:
+        platformId === 'taobao'
+          ? '已核对千牛身份'
+          : platformId === 'jd'
+            ? '已核对京麦身份'
+            : '已核对登录',
       title: '已通过后台身份核对',
     };
   }
   if (platformId === 'taobao') {
     return { bound: true, label: '按店名核对', title: '淘宝按千牛后台店铺名核对' };
+  }
+  if (platformId === 'jd') {
+    return { bound: true, label: '按店名核对', title: '京东按京麦后台店铺名核对' };
   }
   return { bound: false, label: '待核对绑定', title: '尚未核对后台店铺绑定' };
 }
@@ -3171,7 +3302,7 @@ function shopBindMeta(shop: Shop, platformId: PlatformId, boundId: string) {
  */
 function InstallEditor(props: { product: Product; update: (fn: (p: Product) => Product) => void }) {
   const { product, update } = props;
-  const taobao = Boolean(product.taobao);
+  const taobao = Boolean(product.taobao) || isJdProduct(product) || Boolean(product.jd);
   const install = product.install;
   const total = product.skus.length;
   const withRim = product.skus.filter((sku) => sku.rim).length;

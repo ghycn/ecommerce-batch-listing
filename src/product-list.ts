@@ -1,4 +1,4 @@
-import { isDouyinProduct, isTaobaoProduct, problems } from './domain';
+import { isDouyinProduct, isJdProduct, isTaobaoProduct, problems } from './domain';
 import { platformMeta } from './platforms';
 import type { Product } from './types';
 
@@ -14,7 +14,13 @@ export function productList(
     product,
     ready: !problems(product).length,
     enabled: platformMeta(
-      isTaobaoProduct(product) ? 'taobao' : isDouyinProduct(product) ? 'douyin' : 'pdd',
+      isTaobaoProduct(product)
+        ? 'taobao'
+        : isDouyinProduct(product)
+          ? 'douyin'
+          : isJdProduct(product)
+            ? 'jd'
+            : 'pdd',
     ).enabled,
   }));
   const visible = checked

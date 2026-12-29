@@ -9,11 +9,13 @@ import {
   safeImageName,
   TAOBAO_TEMPLATE_FORMAT,
   DOUYIN_TEMPLATE_FORMAT,
+  JD_TEMPLATE_FORMAT,
   DOUYIN_SALE_FIELDS,
   PRODUCT_IMAGE_SLOTS,
   LOCAL_IMAGE_MAX_BYTES,
   imageProblems,
   isTaobaoProduct,
+  isJdProduct,
 } from '../src/domain';
 import type { Asset, InstallService, Product } from '../src/types';
 import { rimDiameterLabel, rimOptionLabel } from '../src/pdd-rim';
@@ -320,6 +322,7 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
           '拼单价（元）',
           '单买价（元）',
           '一口价（元）',
+          '京东价（元）',
           '库存',
           '是否测试素材',
           '模板版本',
@@ -332,7 +335,10 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
           '运费承担',
           '发货时间',
           '上架时间',
+          '上架方式',
           '返点比例（%）',
+          '包装清单',
+          '商品毛重（kg）',
           '采集来源',
           '到店安装',
           '到店安装类型',
@@ -365,28 +371,38 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
     };
     const install = parseInstall(values);
     if (install) p.install = install;
-    applyDouyinSettings(p, (label) => values[label] || '');
+    const isJdWorkbook = (values['模板版本'] || '') === '5';
+    if (!isJdWorkbook) applyDouyinSettings(p, (label) => values[label] || '');
     p.skus = [
       {
         spec: '默认规格',
-        group: money(values['拼单价（元）'] || values['一口价（元）'] || ''),
-        single: money(values['单买价（元）'] || values['一口价（元）'] || ''),
+        group: money(
+          values['拼单价（元）'] || values['一口价（元）'] || values['京东价（元）'] || '',
+        ),
+        single: money(
+          values['单买价（元）'] || values['一口价（元）'] || values['京东价（元）'] || '',
+        ),
         stock: values['库存'] || '',
       },
     ];
     const isSkuHeader = (row: string[]) => {
       const h = row.map(skuHeader);
-      // 天猫 SKU 表没有编码列，淘宝模板已去掉「规格编码」；用一个两版都有的列做锚点。
-      return h.includes('规格一名称') && (h.includes('规格编码') || h.includes('一口价（元）'));
+      // 天猫 SKU 表没有编码列，京东模板使用「京东价（元）」，用一个都有的列做锚点。
+      return (
+        h.includes('规格一名称') &&
+        (h.includes('规格编码') || h.includes('一口价（元）') || h.includes('京东价（元）'))
+      );
     };
     const skuSheet = rows.find((sheet) => sheet.some(isSkuHeader));
-    const TEMPLATE_VERSIONS = ['2', '3', '4'];
+    const TEMPLATE_VERSIONS = ['2', '3', '4', '5'];
     const version = values['模板版本'] || '';
     if (version && !TEMPLATE_VERSIONS.includes(version))
       throw new Error('不支持此模板版本，请下载当前运营模板');
     const taobao = version === '4';
+    const jd = version === '5';
     const douyin =
       !taobao &&
+      !jd &&
       (Object.hasOwn(values, '导购短标题') ||
         Object.keys(DOUYIN_SALE_FIELDS).some((label) => Object.hasOwn(values, label)));
     if (TEMPLATE_VERSIONS.includes(version) && !skuSheet) throw new Error('模板缺少规格清单页');
@@ -397,17 +413,20 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
             '2': '运营模板 v2',
             '3': '运营模板 v3',
             '4': TAOBAO_TEMPLATE_FORMAT,
-          }[version as '2' | '3' | '4'];
+            '5': JD_TEMPLATE_FORMAT,
+          }[version as '2' | '3' | '4' | '5'];
       p.expectedShop = '';
       if (values['是否测试素材'] && !['是', '否'].includes(values['是否测试素材']))
         throw new Error('是否测试素材只能填写是或否');
       p.demoDeclared = ['是', '否'].includes(values['是否测试素材']);
       const headerIndex = skuSheet.findIndex(isSkuHeader);
       const header = skuSheet[headerIndex].map(skuHeader);
-      // 拼多多是「拼单价 + 单买价」，天猫只有一个「一口价」。
+      // 拼多多是「拼单价 + 单买价」，天猫是「一口价」，京东是「京东价」。
       const priceColumns = taobao
         ? (['一口价（元）'] as const)
-        : (['拼单价（元）', '单买价（元）'] as const);
+        : jd
+          ? (['京东价（元）'] as const)
+          : (['拼单价（元）', '单买价（元）'] as const);
       const required = [
         // 规格编码不是必填：抖店单规格商品会用「商品资料·商品编码」兜底，天猫 SKU 表压根没这一列，
         // 拼多多缺编码由执行阶段/后台拦，不在这里卡住导入。
@@ -463,9 +482,13 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
             // 淘宝（天猫 SKU 表）没有编码列，货号走 outerId，这里也保持留空。
             code: (value('规格编码') || '').trim(),
             image,
-            // 淘宝模板只有一个「一口价」；两侧都写上，下游按平台各取所需。
-            group: money(taobao ? value('一口价（元）') : value('拼单价（元）')),
-            single: money(taobao ? value('一口价（元）') : value('单买价（元）')),
+            // 淘宝（一口价）与京东（京东价）均只有一个单价列；两侧都写上，下游按平台各取所需。
+            group: money(
+              taobao ? value('一口价（元）') : jd ? value('京东价（元）') : value('拼单价（元）'),
+            ),
+            single: money(
+              taobao ? value('一口价（元）') : jd ? value('京东价（元）') : value('单买价（元）'),
+            ),
             stock: value('库存'),
             rim,
           };
@@ -483,6 +506,15 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
           deliveryTime: values['发货时间'] || '48小时',
           shelfTime: values['上架时间'] || '放入仓库',
           auctionPoint: values['返点比例（%）'] || '0.5',
+        };
+      if (jd)
+        p.jd = {
+          packListing: values['包装清单'] || '商品本体×1',
+          deliveryTime: values['发货时效'] || values['发货时间'] || '48小时',
+          shelfTime: values['上架方式'] || values['上架时间'] || '放入待售',
+          ...(values['商品毛重（kg）'] ? { weight: values['商品毛重（kg）'] } : {}),
+          ...(values['发货地省份'] ? { originProvince: values['发货地省份'] } : {}),
+          ...(values['发货地城市'] ? { originCity: values['发货地城市'] } : {}),
         };
       if (attributeIndex >= 0) {
         const extra = info
@@ -506,7 +538,7 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
       ),
     );
     if (!images) throw new Error('没有图片清单页，请使用完整原模板');
-    // 淘宝模板按后台的图片位命名；拼多多模板沿用「轮播图 / 详情图」。
+    // 淘宝模板按后台图片位命名；京东模板用 1:1主图/白底图/详情图；拼多多沿用轮播图/详情图。
     const kinds = (
       taobao
         ? [
@@ -516,12 +548,18 @@ export async function parseWorkbook(file: string, assetsDir?: string): Promise<P
             ['白底图', 'whiteBg', 1],
             ['卖点图', 'usp', 1],
           ]
-        : [
-            ['轮播图', 'main', 10],
-            ['3:4主图', 'threeToFour', 5],
-            ['白底图', 'whiteBg', 1],
-            ['详情图', 'detail', 50],
-          ]
+        : jd
+          ? [
+              ['1:1主图', 'main', 10],
+              ['白底图', 'whiteBg', 1],
+              ['详情图', 'detail', 50],
+            ]
+          : [
+              ['轮播图', 'main', 10],
+              ['3:4主图', 'threeToFour', 5],
+              ['白底图', 'whiteBg', 1],
+              ['详情图', 'detail', 50],
+            ]
     ) as readonly (readonly [
       string,
       'main' | 'threeToFour' | 'detail' | 'whiteBg' | 'usp',
@@ -723,7 +761,7 @@ export async function validateLocalImageFiles(p: Product, directory: string): Pr
         actual.height !== declared.height
       )
         throw Error(`${name}：图片文件与已保存资料不同，请重新添加或导入`);
-      const issues = imageProblems({ ...actual, name }, kind, isTaobaoProduct(p));
+      const issues = imageProblems({ ...actual, name }, kind, isTaobaoProduct(p) || isJdProduct(p));
       if (issues.length) throw Error(issues.join('；'));
     }
 }

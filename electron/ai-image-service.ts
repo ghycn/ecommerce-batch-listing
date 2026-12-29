@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   DOUYIN_TEMPLATE_FORMAT,
+  JD_TEMPLATE_FORMAT,
   TAOBAO_TEMPLATE_FORMAT,
   newProduct,
   problems,
@@ -524,7 +525,9 @@ export class AiImageService {
           ? TAOBAO_TEMPLATE_FORMAT
           : input.platform === 'douyin'
             ? DOUYIN_TEMPLATE_FORMAT
-            : '运营模板 v3';
+            : input.platform === 'jd'
+              ? JD_TEMPLATE_FORMAT
+              : '运营模板 v3';
       const fallbackCode = `AI-${Date.now().toString(36).toUpperCase().slice(-6)}`;
       draft.code = (input.productInfo.code || '').trim() || fallbackCode;
       // 防止编码撞车
@@ -563,6 +566,14 @@ export class AiImageService {
         draft.threeToFour = [];
         draft.whiteBg = [];
         draft.usp = [];
+      }
+      if (input.platform === 'jd') {
+        draft.whiteBg = [];
+        draft.jd = {
+          packListing: '商品本体×1',
+          deliveryTime: '48小时',
+          shelfTime: '放入待售',
+        };
       }
     }
 

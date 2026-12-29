@@ -61,6 +61,23 @@ export type TaobaoListing = {
   /** 返点比例，0.5–1.5，须为 0.5 的整数倍。 */
   auctionPoint: string;
 };
+/**
+ * 京东（京麦）发品专有设置。只有 `jd` 存在或模板为京东版时才生效。
+ */
+export type JdListing = {
+  /** 包装清单（京麦商品发布页常用必填项，如「商品本体×1」）。 */
+  packListing: string;
+  /** 发货时效：24小时 / 48小时 / 72小时。 */
+  deliveryTime: string;
+  /** 上架方式：放入待售（默认）/ 保存草稿。旧资料中的立即上架须由运营改选。 */
+  shelfTime: string;
+  /** 商品毛重（kg），选填，部分类目后台必填。 */
+  weight?: string;
+  /** 发货地省份（选填）。 */
+  originProvince?: string;
+  /** 发货地城市（选填）。 */
+  originCity?: string;
+};
 /** 隔离测试的状态：pass / fail 之外的「跳过」表示需要登录态才能做。 */
 export type SandboxStatus = 'pass' | 'fail' | 'skip';
 
@@ -118,6 +135,8 @@ export type Product = {
   usp?: string[];
   /** 淘宝发品设置；拼多多商品为 undefined。 */
   taobao?: TaobaoListing;
+  /** 京东（京麦）发品设置；非京东商品为 undefined。 */
+  jd?: JdListing;
   images: Record<string, Asset>;
   savedAt?: string;
   templateFormat: string;
@@ -427,6 +446,12 @@ export type Task = {
   };
   /** One-use Agent recovery intent: verify an existing login, never submit credentials. */
   loginCheckOnly?: true;
+  /** 京麦保存前记录的京东图片路径，按销售属性值绑定，避免依赖页面行号。 */
+  jdImageManifest?: Array<{
+    kind: 'main' | 'detail' | 'spec' | 'white';
+    values?: string[];
+    keys: string[];
+  }>;
   skuImageManifest?: {
     goodsId: string;
     slots: Record<string, { assetId: string; remoteUrl: string }>;

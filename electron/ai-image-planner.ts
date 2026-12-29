@@ -52,6 +52,16 @@ export const PLATFORM_IMAGE_SPECS: Record<
     detailWidth: 750,
     detailHeight: 1000,
   },
+  jd: {
+    label: '京东',
+    note: '主图严格 1:1（800×800，<3MB）；可选纯白底透明图；详情图宽 750px。',
+    visualDna:
+      '京东旗舰品质棚拍风格：干净通透的高清商业摄影、结构细节锐利、材质真实可信、突出正品保障与参数亮点',
+    mainWidth: 800,
+    mainHeight: 800,
+    detailWidth: 750,
+    detailHeight: 1000,
+  },
 };
 
 const STYLE_LABELS: Record<AiImageStyleId, string> = {
@@ -184,6 +194,10 @@ export function buildFallbackTitle(
     const title = truncateDisplayLength(seed ? core : `${core} 官方正品升级款`, 60);
     return { title };
   }
+  if (platform === 'jd') {
+    const title = truncateDisplayLength(seed ? core : `${core} 品质严选正品保障`, 60);
+    return { title };
+  }
   const title = truncateDisplayLength(seed ? core : `${core} 居家常备好物推荐`, 60);
   const shortTitle = truncateDisplayLength(segments[0] || core, 28);
   return { title, shortTitle };
@@ -214,7 +228,7 @@ export async function generatePlatformTitles(
       {
         role: 'system',
         content:
-          '你是资深中国电商运营文案专家。根据产品说明，为指定电商平台各生成 1 条高点击、符合搜索习惯的商品标题（严格不超过 30 个汉字 / 60 字节，不含违禁极限词如“第一/最/绝对”）。如果包含 douyin，额外给出 15 字以内的导购短标题 shortTitle。严格输出纯 JSON 对象，键为平台 ID（pdd/taobao/douyin），值为 {"title":"...","shortTitle":"..."}，不要输出 markdown 代码块。',
+          '你是资深中国电商运营文案专家。根据产品说明，为指定电商平台各生成 1 条高点击、符合搜索习惯的商品标题（严格不超过 30 个汉字 / 60 字节，不含违禁极限词如“第一/最/绝对”）。如果包含 douyin，额外给出 15 字以内的导购短标题 shortTitle。严格输出纯 JSON 对象，键为平台 ID（pdd/taobao/douyin/jd），值为 {"title":"...","shortTitle":"..."}，不要输出 markdown 代码块。',
       },
       {
         role: 'user',

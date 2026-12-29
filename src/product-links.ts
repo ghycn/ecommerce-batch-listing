@@ -1,5 +1,6 @@
 import {
   DOUYIN_TEMPLATE_FORMAT,
+  JD_TEMPLATE_FORMAT,
   TAOBAO_TEMPLATE_FORMAT,
   isLinkProduct,
   linkTarget,
@@ -9,7 +10,7 @@ import {
 import { type PlatformId } from './platforms';
 import type { Asset, Product } from './types';
 
-export type SourcePlatform = PlatformId | 'tmall' | 'jd';
+export type SourcePlatform = PlatformId | 'tmall';
 export const sourceNames = {
   taobao: '淘宝',
   tmall: '天猫',
@@ -237,6 +238,7 @@ export function toTargetProduct(
     taobao: TAOBAO_TEMPLATE_FORMAT,
     pdd: '运营模板 v3',
     douyin: DOUYIN_TEMPLATE_FORMAT,
+    jd: JD_TEMPLATE_FORMAT,
   }[target];
   p.brand = item.brand;
   p.category = defaults.category?.trim() || '';
@@ -259,6 +261,8 @@ export function toTargetProduct(
       shelfTime: '放入仓库',
       auctionPoint: '0.5',
     };
+  if (target === 'jd')
+    p.jd = { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '保存草稿' };
   const variants: LinkItem['variants'] = item.variants.length
     ? item.variants
     : [{ options: [], price: item.price }];
@@ -267,7 +271,7 @@ export function toTargetProduct(
       {
         spec: '',
         single: price,
-        group: target === 'taobao' ? '' : price,
+        group: target === 'taobao' || target === 'jd' ? '' : price,
         stock: defaults.stock?.trim() || DEFAULT_LINK_STOCK,
         ...(image ? { image: image.name } : {}),
       },

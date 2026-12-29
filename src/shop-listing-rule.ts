@@ -294,9 +294,10 @@ export function applyShopListingRule(
         if (next.group && /^\d+(\.\d{1,2})?$/.test(next.group.trim())) {
           next.group = adjustPriceByRule(next.group, rule, `${rowLabel}拼单价`);
         }
-        // 非淘宝平台（拼多多/抖店）保证拼单价 <= 单买价，避免尾数取整后触发校验冲突。
+        // 非淘宝/京东平台（拼多多/抖店）保证拼单价 <= 单买价，避免尾数取整后触发校验冲突。
         if (
           platform !== 'taobao' &&
+          platform !== 'jd' &&
           next.group &&
           next.single &&
           Number(next.group) > Number(next.single)

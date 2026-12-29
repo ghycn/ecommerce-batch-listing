@@ -11,6 +11,7 @@ import {
   type PlatformAdapter,
 } from './execution';
 import {
+  isJdProduct,
   isTaobaoProduct,
   problems,
   requiresFreightTemplate,
@@ -80,11 +81,15 @@ export function prepareTasks(
     );
     const declared: PlatformId | undefined = isTaobaoProduct(product!)
       ? 'taobao'
-      : /淘宝|天猫/.test(template)
-        ? 'taobao'
-        : /抖音|抖店/.test(template)
-          ? 'douyin'
-          : undefined;
+      : isJdProduct(product!)
+        ? 'jd'
+        : /淘宝|天猫/.test(template)
+          ? 'taobao'
+          : /抖音|抖店/.test(template)
+            ? 'douyin'
+            : /京东|京麦/.test(template)
+              ? 'jd'
+              : undefined;
     if (!declared) continue;
     requireEnabledPlatform(declared);
     if (declared !== platform)

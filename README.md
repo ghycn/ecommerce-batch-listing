@@ -118,6 +118,7 @@
 | **拼多多** | 普通商品、服饰 `spec_module` 多规格、汽配多选与父子级联属性、到店安装 | 核对拼单价与单买价；新类目可先用「类目自动适配」导出专属 Excel | [模板](resources/templates/商品资料模板.xlsx) · [示例](resources/templates/商品资料示例.xlsx) |
 | **淘宝 / 天猫** | 常规单规格、双维度多规格（含 C 店与天猫）及乘用车轮胎等标准类目 | 支持 3:4 主图、白底图、卖点图、视频 ID 与下拉选项自适配探测 | [模板](resources/templates/淘宝商品资料模板.xlsx) · [示例](resources/templates/淘宝商品资料示例.xlsx) |
 | **抖店** | 乘用车轮胎（24 项属性 / 14 项必填）及新类目 Schema 自适配 | 首次需在「店铺管理」核对绑定后台店铺编号 | [模板](resources/templates/抖店商品资料模板.xlsx) · [示例](resources/templates/抖店商品资料示例.xlsx) |
+| **京东 / 京麦（联调中）** | 「小号」类目已实测保存草稿并读回 5 张主图、4 张规格图和 20 张详情图。模板填 1 张白底图，系统为每个 SKU 上传并逐行核对，已用 4 个 SKU 验证。待售流程尚未实测。 | 类目用 `>` 分隔，品牌和销售属性使用后台完整名称。同一时间有多条同名草稿时需核对编号。「放入待售」对应「提交暂不上架」，只想存草稿请选择「保存草稿」 | [模板](resources/templates/京东商品资料模板.xlsx) · [示例](resources/templates/京东商品资料示例.xlsx) |
 
 <details>
 <summary><strong>已有在售商品，如何一键采集复用图片和规格？</strong></summary>

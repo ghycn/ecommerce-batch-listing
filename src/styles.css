@@ -7019,6 +7019,11 @@ select::picker-icon {
   color: #18181b;
 }
 
+.platform-icon.platform-jd {
+  background: #fff1f2;
+  color: #e1251b;
+}
+
 .platform-entry.active {
   background: var(--brand-soft);
   border-color: var(--brand-border);
@@ -7040,6 +7045,11 @@ select::picker-icon {
   color: #ffffff;
 }
 
+.platform-entry.active .platform-icon.platform-jd {
+  background: #e1251b;
+  color: #ffffff;
+}
+
 .platform-chip.platform-pdd {
   border-color: #fecaca;
   background: #fef2f2;
@@ -7056,6 +7066,12 @@ select::picker-icon {
   border-color: #e4e4e7;
   background: #f4f4f5;
   color: #27272a;
+}
+
+.platform-chip.platform-jd {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
 }
 
 /* 无倒三角可点击平台标签 + 轻量浮层选择菜单 + 最近上传店铺 */
@@ -7113,6 +7129,17 @@ select::picker-icon {
 .platform-chip-btn.platform-douyin:hover:not(:disabled) {
   border-color: #d4d4d8;
   background: #e4e4e7;
+}
+
+.platform-chip-btn.platform-jd {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+}
+
+.platform-chip-btn.platform-jd:hover:not(:disabled) {
+  border-color: #fda4af;
+  background: #ffe4e6;
 }
 
 .product-last-shop {
@@ -7196,6 +7223,10 @@ select::picker-icon {
 
 .platform-dot.platform-douyin {
   background: #18181b;
+}
+
+.platform-dot.platform-jd {
+  background: #e1251b;
 }
 
 /* ==========================================================================

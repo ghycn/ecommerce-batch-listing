@@ -248,6 +248,23 @@ export function sanitizeProducts(
       }
       p.taobao = listing as NonNullable<Product['taobao']>;
     }
+    if (raw.jd != null) {
+      const jd = raw.jd as Record<string, unknown>;
+      if (typeof jd !== 'object' || Array.isArray(jd)) throw new Error('京东发品设置不正确');
+      const listing: Record<string, string> = {};
+      for (const key of ['packListing', 'deliveryTime', 'shelfTime'] as const) {
+        const value = jd[key] ?? '';
+        if (typeof value !== 'string' || value.length > 200) throw new Error('京东发品设置不正确');
+        listing[key] = value.trim();
+      }
+      for (const key of ['weight', 'originProvince', 'originCity'] as const) {
+        const value = jd[key];
+        if (value === undefined || value === null) continue;
+        if (typeof value !== 'string' || value.length > 200) throw new Error('京东发品设置不正确');
+        if (value.trim()) listing[key] = value.trim();
+      }
+      p.jd = listing as NonNullable<Product['jd']>;
+    }
     if (typeof raw.outerId === 'string' && raw.outerId.length <= 200)
       p.outerId = raw.outerId.trim();
     p.demo = raw.demo === true;

@@ -797,6 +797,7 @@ export function installDevBrowserShim(): void {
       for (const pf of input.platforms) {
         if (pf === 'pdd') titles.pdd = { title: `${core} 工厂直发静音便携新款` };
         else if (pf === 'taobao') titles.taobao = { title: `${core} 官方升级款家用便携送收纳包` };
+        else if (pf === 'jd') titles.jd = { title: `${core} 品质严选正品保障` };
         else if (pf === 'douyin')
           titles.douyin = { title: `${core} 同款好物实用推荐`, shortTitle: core };
       }
@@ -813,7 +814,9 @@ export function installDevBrowserShim(): void {
             ? `${core} 工厂直发静音便携新款`
             : pf === 'taobao'
               ? `${core} 官方升级款家用便携`
-              : `${core} 同款好物实用推荐`);
+              : pf === 'jd'
+                ? `${core} 品质严选正品保障`
+                : `${core} 同款好物实用推荐`);
         const slots = buildDevSlots({
           ...input,
           platform: pf,

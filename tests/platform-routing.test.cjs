@@ -74,16 +74,22 @@ const input = ({ shop, products }) => ({ shopId: shop.id, productIds: products.m
 test('适配器注册表按店铺平台分发，未知或缺失平台回落到拼多多', () => {
   const registry = new PlatformRegistry('/isolated', async () => 'isolated-password');
   const pdd = registry.of('pdd');
-  // 淘宝已开放：两个平台都能解析出各自适配器
+  // 淘宝与京东已开放：各平台都能解析出各自适配器
   const taobao = registry.of('taobao');
+  const jd = registry.of('jd');
   assert.equal(taobao.id, 'taobao');
+  assert.equal(jd.id, 'jd');
   assert.notEqual(taobao.adapter, pdd.adapter, '淘宝与拼多多必须是不同适配器');
+  assert.notEqual(jd.adapter, pdd.adapter, '京东与拼多多必须是不同适配器');
+  assert.notEqual(jd.adapter, taobao.adapter, '京东与淘宝必须是不同适配器');
   assert.equal(registry.of(undefined).id, 'pdd');
-  assert.equal(registry.of('jd').id, 'pdd');
+  assert.equal(registry.of('kuaishou').id, 'pdd');
   assert.equal(registry.adapterFor({ platform: 'taobao' }), taobao.adapter);
+  assert.equal(registry.adapterFor({ platform: 'jd' }), jd.adapter);
   assert.equal(registry.adapterFor({ platform: 'pdd' }), pdd.adapter);
   assert.equal(registry.adapterFor({}), pdd.adapter);
   assert.equal(pdd.portal, platformMeta('pdd').portal);
+  assert.equal(jd.portal, platformMeta('jd').portal);
 });
 
 test('两个平台都能建任务；资料模板与店铺平台不一致时拒绝', async (t) => {
@@ -118,6 +124,28 @@ test('两个平台都能建任务；资料模板与店铺平台不一致时拒�
   const taobaoTask = readTask(taobao.store, taobaoIds[0]);
   assert.equal(taobaoTask.platform, 'taobao');
   assert.equal(taobaoTask.productSnapshot.templateFormat, '淘宝运营模板 v4');
+  // 京东已开放：京东店铺 + 京东模板资料可以正常建立任务，且不能投到拼多多店铺
+  const jd = await fixture(t, 'jd');
+  const jdProduct = {
+    ...jd.products[0],
+    code: 'JD-001',
+    templateFormat: '京东运营模板 v1',
+    jd: {
+      packListing: '商品本体×1',
+      deliveryTime: '48小时',
+      shelfTime: '放入待售',
+    },
+  };
+  assert.deepEqual(problems(jdProduct, 'jd'), [], '京东资料必须通过京东侧校验');
+  jd.store.saveProducts([jdProduct]);
+  const jdIds = prepareTasks(jd.store, {
+    shopId: jd.shop.id,
+    productIds: [jdProduct.id],
+  });
+  const jdTask = readTask(jd.store, jdIds[0]);
+  assert.equal(jdTask.platform, 'jd');
+  assert.equal(jdTask.productSnapshot.templateFormat, '京东运营模板 v1');
+
   // 跨平台资料必须被拦住：淘宝模板的资料不能投到拼多多店铺
   const archived = { ...pdd.products[0], templateFormat: '淘宝运营模板 v4' };
   assert.deepEqual(problems(archived), []);

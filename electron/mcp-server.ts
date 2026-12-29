@@ -22,6 +22,7 @@ import { normalizePlatform, platformMeta, type PlatformId } from '../src/platfor
 import {
   fields,
   isDouyinProduct,
+  isJdProduct,
   isTaobaoProduct,
   missingSkuImages,
   problems,
@@ -126,6 +127,7 @@ const maskAccount = (account: string) =>
 function productPlatform(product: Product) {
   if (product.templateFormat === 'douyin-v1' || isDouyinProduct(product)) return 'douyin' as const;
   if (product.templateFormat === 'taobao-v1' || isTaobaoProduct(product)) return 'taobao' as const;
+  if (product.templateFormat === 'jd-v1' || isJdProduct(product)) return 'jd' as const;
   return 'pdd' as const;
 }
 
@@ -194,11 +196,12 @@ function summarizeTask(task: Task) {
 
 const TEMPLATE_FILES: Record<
   PlatformId,
-  { blank: string; example: string; format: 'v2' | 'taobao-v1' | 'douyin-v1' }
+  { blank: string; example: string; format: 'v2' | 'taobao-v1' | 'douyin-v1' | 'jd-v1' }
 > = {
   pdd: { blank: '商品资料模板.xlsx', example: '商品资料示例.xlsx', format: 'v2' },
   douyin: { blank: '抖店商品资料模板.xlsx', example: '抖店商品资料示例.xlsx', format: 'douyin-v1' },
   taobao: { blank: '淘宝商品资料模板.xlsx', example: '淘宝商品资料示例.xlsx', format: 'taobao-v1' },
+  jd: { blank: '京东商品资料模板.xlsx', example: '京东商品资料示例.xlsx', format: 'jd-v1' },
 };
 
 export const LISTING_SOP_TEXT = [
@@ -316,7 +319,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'list_templates',
     description:
-      '列出软件内置的所有平台商品上架模板与示例 Excel 文件的本机绝对路径（拼多多/抖店/淘宝），方便 Agent 直接读取分析模板结构或基于模板生成导入表格。',
+      '列出软件内置的所有平台商品上架模板与示例 Excel 文件的本机绝对路径（拼多多/抖店/淘宝/京东），方便 Agent 直接读取分析模板结构或基于模板生成导入表格。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -326,13 +329,13 @@ const TOOL_DEFINITIONS = [
   {
     name: 'get_template_spec',
     description:
-      '获取指定平台（pdd/douyin/taobao）的完整商品资料字段规范、必填项、SKU 结构、图片与文件夹整理规则、内置模板路径及 upsert_product JSON 示例。',
+      '获取指定平台（pdd/douyin/taobao/jd）的完整商品资料字段规范、必填项、SKU 结构、图片与文件夹整理规则、内置模板路径及 upsert_product JSON 示例。',
     inputSchema: {
       type: 'object',
       properties: {
         platform: {
           type: 'string',
-          enum: ['pdd', 'taobao', 'douyin'],
+          enum: ['pdd', 'taobao', 'douyin', 'jd'],
           description: '目标电商平台，默认 pdd',
         },
       },
@@ -352,13 +355,13 @@ const TOOL_DEFINITIONS = [
   {
     name: 'list_shops',
     description:
-      '列出已配置的电商店铺（拼多多/抖店/淘宝），包含店铺 ID、平台、后台绑定 ID 与是否支持草稿发布。绝不返回密码或 Cookie。',
+      '列出已配置的电商店铺（拼多多/抖店/淘宝/京东），包含店铺 ID、平台、后台绑定 ID 与是否支持草稿发布。绝不返回密码或 Cookie。',
     inputSchema: {
       type: 'object',
       properties: {
         platform: {
           type: 'string',
-          enum: ['pdd', 'taobao', 'douyin'],
+          enum: ['pdd', 'taobao', 'douyin', 'jd'],
           description: '可选，按平台筛选店铺',
         },
       },
@@ -374,7 +377,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         platform: {
           type: 'string',
-          enum: ['pdd', 'taobao', 'douyin'],
+          enum: ['pdd', 'taobao', 'douyin', 'jd'],
           description: '可选，按目标平台模板筛选',
         },
         query: {
@@ -481,8 +484,8 @@ const TOOL_DEFINITIONS = [
         },
         templateFormat: {
           type: 'string',
-          enum: ['v2', 'taobao-v1', 'douyin-v1'],
-          description: '模板平台标识：pdd 用 v2，淘宝用 taobao-v1，抖店用 douyin-v1',
+          enum: ['v2', 'taobao-v1', 'douyin-v1', 'jd-v1'],
+          description: '模板平台标识：pdd 用 v2，淘宝用 taobao-v1，抖店用 douyin-v1，京东用 jd-v1',
         },
         skus: {
           type: 'array',
@@ -665,7 +668,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         platforms: {
           type: 'array',
-          items: { type: 'string', enum: ['pdd', 'taobao', 'douyin'] },
+          items: { type: 'string', enum: ['pdd', 'taobao', 'douyin', 'jd'] },
           minItems: 1,
           description: '目标平台列表，支持一次多选',
         },
@@ -691,7 +694,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         platforms: {
           type: 'array',
-          items: { type: 'string', enum: ['pdd', 'taobao', 'douyin'] },
+          items: { type: 'string', enum: ['pdd', 'taobao', 'douyin', 'jd'] },
           minItems: 1,
           description: '目标平台列表，默认 ["pdd"]',
         },
@@ -752,7 +755,7 @@ const TOOL_DEFINITIONS = [
         },
         platform: {
           type: 'string',
-          enum: ['pdd', 'taobao', 'douyin'],
+          enum: ['pdd', 'taobao', 'douyin', 'jd'],
           description: '目标平台',
         },
         slot: {
@@ -799,7 +802,7 @@ const TOOL_DEFINITIONS = [
         },
         platform: {
           type: 'string',
-          enum: ['pdd', 'taobao', 'douyin'],
+          enum: ['pdd', 'taobao', 'douyin', 'jd'],
           description: '目标平台',
         },
         slots: {
@@ -863,7 +866,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         platform: {
           type: 'string',
-          enum: ['pdd', 'taobao', 'douyin'],
+          enum: ['pdd', 'taobao', 'douyin', 'jd'],
           description: '目标平台',
         },
         existingProductId: {
@@ -1341,7 +1344,7 @@ export class LocalMcpServer {
       }
 
       case 'list_templates': {
-        const platforms: PlatformId[] = ['pdd', 'douyin', 'taobao'];
+        const platforms: PlatformId[] = ['pdd', 'douyin', 'taobao', 'jd'];
         const templates = platforms.map((platform) => {
           const meta = platformMeta(platform);
           const files = TEMPLATE_FILES[platform];

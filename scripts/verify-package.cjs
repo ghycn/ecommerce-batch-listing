@@ -49,6 +49,8 @@ for (const name of [
   '商品资料示例.xlsx',
   '淘宝商品资料模板.xlsx',
   '淘宝商品资料示例.xlsx',
+  '京东商品资料模板.xlsx',
+  '京东商品资料示例.xlsx',
 ]) {
   const file = path.join('resources/templates', name);
   assert.ok(fs.existsSync(file), `缺少模板 ${file}`);
