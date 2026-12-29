@@ -4,6 +4,7 @@ import type {
   Asset,
   DesktopApi,
   ImageProviderSettings,
+  OrderShopDirectory,
   Product,
   Shop,
   Task,
@@ -14,6 +15,23 @@ import { newProduct, problems } from './domain';
 import { detectAiImageTemplate } from './ai-image-template';
 import { applyShopListingRule, normalizeShopListingRule } from './shop-listing-rule';
 import { normalizePlatform } from './platforms';
+import { shopPickerOptions } from './order-shops';
+import { webDebug } from './dev-mode';
+
+async function debugRequest<T>(operation: string, data?: unknown): Promise<T> {
+  const response = await fetch('/__goods/' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data ?? null),
+  });
+  const body = JSON.parse(await response.text(), (key, value) =>
+    key === 'url' && typeof value === 'string'
+      ? value.replace(/^media:\/\/asset\/([a-f0-9]{64})$/, '/__goods/asset/$1')
+      : value,
+  );
+  if (!response.ok) throw Error(body.error || '网页调试请求失败');
+  return body as T;
+}
 
 function makePreviewSvgDataUrl(title: string, sub: string, width: number, height: number): string {
   const dark = title.includes('细节') || title.includes('首屏');
@@ -123,6 +141,23 @@ export function installDevBrowserShim(): void {
     tasks: [],
     version: '0.1.70-dev',
     encryptionAvailable: true,
+  };
+  if (webDebug) {
+    workspaceState.products = [];
+    workspaceState.shops = (['pdd', 'taobao', 'douyin'] as const).map((platform, i) => ({
+      id: 'preview-' + platform,
+      platform,
+      name: ['拼多多模拟店', '淘宝模拟店', '抖音模拟店'][i],
+      account: 'preview-' + platform,
+      credentialsSaved: true,
+      updatedAt: new Date().toISOString(),
+    }));
+    workspaceState.encryptionAvailable = false;
+  }
+  const debugProducts = async (operation: string, data?: unknown) => {
+    const products = await debugRequest<Product[]>(operation, data);
+    workspaceState = { ...workspaceState, products };
+    return workspaceState;
   };
 
   let providerSettings: ImageProviderSettings = {
@@ -270,8 +305,11 @@ export function installDevBrowserShim(): void {
     return slots;
   };
 
+  const listOrderShops = async (): Promise<OrderShopDirectory> =>
+    webDebug ? debugRequest('order-shops') : { status: 'missing', shops: [] };
   const shim: Partial<DesktopApi> = {
-    load: async () => workspaceState,
+    listOrderShops,
+    load: async () => (webDebug ? debugProducts('load') : workspaceState),
     browserConnection: async () => ({
       state: 'ready',
       message: '已连接',
@@ -357,6 +395,13 @@ export function installDevBrowserShim(): void {
       token: 'dev-token',
       toolCount: 16,
     }),
+    collectProductLink: async (input) => {
+      if (webDebug) return debugRequest<import('./product-links').LinkItem>('collect', input);
+      throw Error('请在桌面客户端采集或导入商品包');
+    },
+    cancelProductLink: async () => {
+      if (webDebug) await debugRequest('cancel');
+    },
     collectionState: async () => ({
       shopId: '',
       shopName: '',
@@ -377,6 +422,7 @@ export function installDevBrowserShim(): void {
     },
     onWorkspaceChanged: noopUnsub,
     saveProducts: async (incoming) => {
+      if (webDebug) return debugProducts('save', incoming);
       const nextProducts = [...workspaceState.products];
       for (const item of incoming) {
         const saved = { ...structuredClone(item), savedAt: new Date().toISOString() };
@@ -387,9 +433,21 @@ export function installDevBrowserShim(): void {
       workspaceState = { ...workspaceState, products: nextProducts };
       return workspaceState;
     },
+    removeProducts: async (ids) => {
+      if (webDebug) return debugProducts('remove', ids);
+      workspaceState = {
+        ...workspaceState,
+        products: workspaceState.products.filter((p) => !ids.includes(p.id)),
+      };
+      return workspaceState;
+    },
     prepareTasks: async (input) => {
-      const shop = workspaceState.shops.find((s) => s.id === input.shopId);
-      if (!shop) throw new Error('店铺不存在');
+      const candidates =
+        webDebug && input.shopId.startsWith('order:')
+          ? shopPickerOptions([], (await listOrderShops()).shops, undefined, true).shops
+          : workspaceState.shops;
+      const shop = candidates.find((s) => s.id === input.shopId);
+      if (!shop) throw new Error('未找到目标店铺，请刷新店铺列表后重选');
       const platform = normalizePlatform(shop.platform);
       const effectiveRule =
         input.listingRule !== undefined
@@ -429,9 +487,11 @@ export function installDevBrowserShim(): void {
           logs: [
             {
               time: now,
-              message: summary
-                ? `已套用多店差异化规则：${summary}；目标窗口：比特 #${shop.browserProfile?.profileSeq ?? '-'}`
-                : `已按原资料生成上架快照；目标窗口：比特 #${shop.browserProfile?.profileSeq ?? '-'}`,
+              message: webDebug
+                ? `网页模拟 · ${shop.name} · ${summary || '使用原商品资料'}`
+                : summary
+                  ? `已套用多店差异化规则：${summary}；目标窗口：比特 #${shop.browserProfile?.profileSeq ?? '-'}`
+                  : `已按原资料生成上架快照；目标窗口：比特 #${shop.browserProfile?.profileSeq ?? '-'}`,
             },
           ],
           executionMode:
@@ -449,8 +509,9 @@ export function installDevBrowserShim(): void {
         tasks: workspaceState.tasks.map((t) => {
           if (!idSet.has(t.id)) return t;
           const shop = workspaceState.shops.find((s) => s.id === t.shopId);
-          const bitLabel =
-            shop?.browserProfile?.provider === 'bitbrowser'
+          const bitLabel = webDebug
+            ? `网页模拟（${t.shopName}）`
+            : shop?.browserProfile?.provider === 'bitbrowser'
               ? `比特窗口 #${shop.browserProfile.profileSeq ?? ''}（${shop.browserProfile.profileName || shop.name}）`
               : '系统浏览器';
           const skuSummary = (t.productSnapshot.skus || [])
@@ -507,11 +568,11 @@ export function installDevBrowserShim(): void {
               completedAt: doneAt,
               runElapsedMs: 800,
               goodsId,
-              phase: '已保存至后台草稿箱',
-              message: `草稿保存成功（${goodsId}）· 标题「${t.title}」`,
+              phase: '模拟草稿已完成',
+              message: `网页模拟完成（${goodsId}）· 未向真实店铺提交`,
               result: {
                 goodsId,
-                status: '草稿已保存',
+                status: '模拟草稿',
                 shopName: t.shopName,
                 title: t.title,
                 verifiedAt: doneAt,
@@ -520,7 +581,7 @@ export function installDevBrowserShim(): void {
                 ...(t.logs || []),
                 {
                   time: doneAt,
-                  message: `草稿箱回读确认成功：草稿编号 ${goodsId}（主图 ${t.productSnapshot.main.length} 张，详情图 ${t.productSnapshot.detail.length} 张）`,
+                  message: `模拟草稿 ${goodsId}（主图 ${t.productSnapshot.main.length} 张，详情图 ${t.productSnapshot.detail.length} 张）`,
                 },
               ],
               timings: [

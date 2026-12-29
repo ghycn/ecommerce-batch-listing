@@ -8,6 +8,7 @@
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:web": "tsc -p tsconfig.electron.json && electron scripts/dev-web.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
     "build": "tsc -p tsconfig.electron.json && tsc --noEmit -p tsconfig.json && vite build",
     "start": "electron .",

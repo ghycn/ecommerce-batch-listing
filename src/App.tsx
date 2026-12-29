@@ -35,6 +35,7 @@ import type {
   UpdateState,
 } from './types';
 import { AppUpdates } from './AppUpdates';
+import { webDebug } from './dev-mode';
 import { ShopCollection } from './ShopCollection';
 import { TaskRecords } from './TaskRecords';
 import { TaskProgress } from './TaskProgress';
@@ -114,7 +115,7 @@ function savedProgressIds(): string[] {
 }
 export default function App() {
   const [data, setData] = useState(initial);
-  const [page, setPage] = useState<Page>('products');
+  const [page, setPage] = useState<Page>(webDebug ? 'collection' : 'products');
   const [search, setSearch] = useState('');
   const deferred = useDeferredValue(search);
   const [filter, setFilter] = useState('all');
@@ -568,9 +569,11 @@ export default function App() {
       try {
         acceptWorkspace(await window.desktop.runTasks(allTaskIds));
         setNotice(
-          selections.length > 1
-            ? `已并发启动 ${selections.length} 家店铺填写商品并保存草稿`
-            : '已开始在已连接浏览器填写商品并保存草稿',
+          webDebug
+            ? '已开始模拟上架，不会提交到真实店铺'
+            : selections.length > 1
+              ? `已并发启动 ${selections.length} 家店铺填写商品并保存草稿`
+              : '已开始在已连接浏览器填写商品并保存草稿',
         );
       } catch (e) {
         setNotice((e as Error).message);
@@ -701,6 +704,13 @@ export default function App() {
         </div>
         <div className="sidebar-foot">
           {(() => {
+            if (webDebug)
+              return (
+                <div className="sidebar-local">
+                  <div className="local-status">网页调试</div>
+                  <p>图片和商品资料保存在本机</p>
+                </div>
+              );
             const bitReady = !!bitStatus?.available;
             const chromeCount = (bitStatus?.profiles || []).filter((p) => p.cdpSupported).length;
             const extReady = browserStatus?.state === 'ready';
@@ -782,7 +792,7 @@ export default function App() {
             </button>
             <span className="draft-mode">
               <Archive size={14} strokeWidth={1.75} />
-              草稿模式
+              {webDebug ? '网页调试 · 模拟上架' : '草稿模式'}
             </span>
           </div>
         </header>
@@ -906,15 +916,19 @@ export default function App() {
                 <section className="execution-banner" aria-label="商品执行进度入口">
                   <div>
                     <strong>
-                      {progress.active
-                        ? '商品正在执行'
-                        : progress.finished
-                          ? '本次草稿已保存'
-                          : '本次执行需要继续处理'}
+                      {webDebug
+                        ? progress.finished
+                          ? '模拟上架已完成'
+                          : '模拟上架进度'
+                        : progress.active
+                          ? '商品正在执行'
+                          : progress.finished
+                            ? '本次草稿已保存'
+                            : '本次执行需要继续处理'}
                     </strong>
                     <p>
-                      {progress.tasks[0].shopName} · 已保存 {progress.completed} /{' '}
-                      {progress.tasks.length} 件
+                      {progress.tasks[0].shopName} · {webDebug ? '已模拟' : '已保存'}{' '}
+                      {progress.completed} / {progress.tasks.length} 件
                       {progress.active ? ` · ${progress.active.phase || '正在执行'}` : ''}
                     </p>
                   </div>
@@ -1314,7 +1328,9 @@ export default function App() {
                     <span>
                       {shareMode
                         ? '一次最多 50 件，单件保存为含图 Excel，多件保存为 ZIP'
-                        : '选择目标店铺，在已连接浏览器填写并保存草稿'}
+                        : webDebug
+                          ? '选择目标店铺，模拟上架流程'
+                          : '选择目标店铺，在已连接浏览器填写并保存草稿'}
                     </span>
                   </div>
                   <div className="batch-bar-actions">
@@ -1501,29 +1517,37 @@ export default function App() {
         <footer className="statusbar">
           <span>
             <HardDrive size={14} strokeWidth={1.75} />
-            本机资料库 <span className="status-divider">·</span> 桌面版 {data.version}
+            {webDebug ? (
+              '网页调试 · 独立资料库'
+            ) : (
+              <>
+                本机资料库 <span className="status-divider">·</span> 桌面版 {data.version}
+              </>
+            )}
           </span>
           <span>
-            {data.tasks.some((t) => t.agentDiagnosis?.status === 'running')
-              ? 'Agent 正在处理页面异常'
-              : running
-                ? '已连接浏览器执行中'
-                : (() => {
-                    const labels = [
-                      ...new Set(
-                        data.shops
-                          .filter(
-                            (shop) =>
-                              platformMeta(shop.platform).enabled &&
-                              platformMeta(shop.platform).draftPublishing,
-                          )
-                          .map((shop) => platformMeta(shop.platform).label),
-                      ),
-                    ];
-                    return labels.length
-                      ? `保存到${labels.join('、')}后台草稿箱`
-                      : '支持拼多多、淘宝、抖店后台草稿';
-                  })()}
+            {webDebug
+              ? '店铺目录只读，上架仅模拟，不会提交到商家后台'
+              : data.tasks.some((t) => t.agentDiagnosis?.status === 'running')
+                ? 'Agent 正在处理页面异常'
+                : running
+                  ? '已连接浏览器执行中'
+                  : (() => {
+                      const labels = [
+                        ...new Set(
+                          data.shops
+                            .filter(
+                              (shop) =>
+                                platformMeta(shop.platform).enabled &&
+                                platformMeta(shop.platform).draftPublishing,
+                            )
+                            .map((shop) => platformMeta(shop.platform).label),
+                        ),
+                      ];
+                      return labels.length
+                        ? `保存到${labels.join('、')}后台草稿箱`
+                        : '支持拼多多、淘宝、抖店后台草稿';
+                    })()}
           </span>
         </footer>
       </div>

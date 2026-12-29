@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Circle, LoaderCircle, Pause, Play, Store } from 'lucide-react';
 import type { Product, Task, Workspace } from './types';
 import { Modal } from './components';
+import { webDebug } from './dev-mode';
 import { AgentDiagnosis } from './AgentDiagnosis';
 import {
   batchProgress,
@@ -87,24 +88,29 @@ export function TaskProgress({
   const canAct = task && !globallyActive && task.status !== 'succeeded';
   const uniqueShopNames = [...new Set(batch.tasks.map((t) => t.shopName).filter(Boolean))];
   const isMultiShopBatch = uniqueShopNames.length > 1;
-  const modalSubtitle = isMultiShopBatch
-    ? `多店并发（${uniqueShopNames.length} 家店铺）· 已保存 ${batch.completed} / ${batch.tasks.length} 件草稿`
-    : `${batch.tasks[0]?.shopName || '目标店铺'} · 已保存 ${batch.completed} / ${batch.tasks.length} 件草稿`;
+  const destination = isMultiShopBatch
+    ? `多店并发（${uniqueShopNames.length} 家店铺）`
+    : batch.tasks[0]?.shopName || '目标店铺';
+  const modalSubtitle = `${destination} · ${webDebug ? '已模拟' : '已保存'} ${batch.completed} / ${batch.tasks.length} 件草稿`;
+  const statusLabel = (item: Task) =>
+    webDebug && item.status === 'succeeded' ? '模拟完成' : taskStatusLabel(item);
   return (
     <>
       <Modal
-        title="商品执行进度"
+        title={webDebug ? '模拟上架进度' : '商品执行进度'}
         className="execution-modal"
         subtitle={modalSubtitle}
         onClose={onClose}
         footer={
           <>
             <span className="footer-note">
-              {batch.active
-                ? '收起弹窗后会继续执行，可从主页再次打开。'
-                : batch.finished
-                  ? '本次商品草稿均已保存。'
-                  : '处理入口在此窗口，历史原因保留在执行记录。'}
+              {webDebug
+                ? '仅在当前网页模拟，未向商家后台提交。'
+                : batch.active
+                  ? '收起弹窗后会继续执行，可从主页再次打开。'
+                  : batch.finished
+                    ? '本次商品草稿均已保存。'
+                    : '处理入口在此窗口，历史原因保留在执行记录。'}
             </span>
             <div className="button-group">
               <button className="button" onClick={onClose}>
@@ -194,8 +200,8 @@ export function TaskProgress({
                         <strong>{item.title}</strong>
                         <small>
                           {isMultiShopBatch
-                            ? `${item.shopName} · ${taskStatusLabel(item)}`
-                            : taskStatusLabel(item)}
+                            ? `${item.shopName} · ${statusLabel(item)}`
+                            : statusLabel(item)}
                         </small>
                       </span>
                     </button>
@@ -211,7 +217,7 @@ export function TaskProgress({
                   <span
                     className={`status ${task.status === 'succeeded' ? 'ready' : task.error ? 'warning' : 'neutral'}`}
                   >
-                    {taskStatusLabel(task)}
+                    {statusLabel(task)}
                   </span>
                   {isMultiShopBatch ? (
                     <span className="status neutral">{task.shopName}</span>
@@ -288,7 +294,9 @@ export function TaskProgress({
                   <div className="execution-result">
                     <CheckCircle2 size={18} />
                     <div>
-                      <strong>后台草稿已保存并核对</strong>
+                      <strong>
+                        {webDebug ? '模拟草稿已生成，未提交到店铺' : '后台草稿已保存并核对'}
+                      </strong>
                       <p>
                         商品编号：{task.result.goodsId} · {task.result.status}
                       </p>
