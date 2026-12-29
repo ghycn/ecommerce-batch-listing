@@ -27,11 +27,9 @@ for (const name of ['LICENSE', 'NOTICE']) {
   assert.ok(fs.readFileSync(unpacked).equals(fs.readFileSync(name)), `随包许可文件不一致：${name}`);
   files.push(name);
 }
+// @electron/asar 按当前系统的 path.sep 拆分目录，保留 walk 生成的原生路径。
 for (const file of files)
-  assert.ok(
-    asar.extractFile(archive, file.replaceAll(path.sep, '/')).equals(fs.readFileSync(file)),
-    file,
-  );
+  assert.ok(asar.extractFile(archive, file).equals(fs.readFileSync(file)), file);
 const built = JSON.parse(asar.extractFile(archive, 'package.json').toString());
 const source = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 for (const key of [
