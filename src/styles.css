@@ -12264,6 +12264,42 @@ dialog.modal[open],
   flex-direction: column;
   gap: 14px;
 }
+.shop-picker-body .order-shop-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
+.order-shop-heading span[role='status'] {
+  flex: 1;
+}
+.shop-picker-body button.shop-option {
+  text-align: left;
+  width: 100%;
+}
+.order-shop-other {
+  font-size: 13px;
+  color: var(--muted);
+}
+.order-shop-other summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.order-shop-other div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.order-shop-other div span:first-child {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.order-shop-other div span:last-child {
+  flex-shrink: 0;
+}
 
 .picker-diff-card {
   border: 1px solid #d7e3ff;

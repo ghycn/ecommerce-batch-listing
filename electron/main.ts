@@ -36,6 +36,7 @@ import {
 } from './task-runner';
 import { parseWorkbook, saveImage } from './importer';
 import { pickShop } from './shop-pick';
+import { listOrderShops, orderCollector } from './order-collector';
 import { PlatformRegistry } from './platforms/registry';
 import { loadDouyinProfile, previewDouyinCategoryMapping } from './platforms/douyin-profile';
 import { ShopLoginError } from './platforms/shop-login';
@@ -89,7 +90,7 @@ import { DouyinApiDraft } from './platforms/douyin-api-draft';
 import { AppUpdater } from './app-updater';
 import { LocalMcpServer, LISTING_SOP_TEXT } from './mcp-server';
 import { prepareAutomaticInstall, acknowledgeAutomaticInstall } from './auto-install';
-import { isTaobaoProduct } from '../src/domain';
+import { isTaobaoProduct, usesBrowserLogin } from '../src/domain';
 import type {
   AgentConfigInput,
   AiImageCommitRequest,
@@ -450,6 +451,11 @@ else {
       );
       const bridgeSetup = new BridgeSetup(bridgeRoot);
       const requireBrowser = async (platform: unknown = DEFAULT_PLATFORM, shop?: Shop) => {
+        if (shop?.browserProfile?.provider === 'order-collector') {
+          requireEnabledPlatform(platform);
+          await orderCollector.check(shop);
+          return;
+        }
         if (shop?.browserProfile?.provider === 'bitbrowser') {
           const health = await new BitBrowserClient(shop.browserProfile.apiUrl).check();
           if (!health.available) {
@@ -1377,6 +1383,26 @@ else {
         },
         true,
       );
+      handler('shops:order-directory', () => listOrderShops());
+      handler(
+        'shops:bind-order',
+        async (id: unknown) => {
+          guardAgent();
+          if (typeof id !== 'string') throw Error('请选择订单采集店铺');
+          if (runner.isActive || shopLoginBusy) throw Error('请等待当前商品任务和登录核对结束');
+          shopLoginBusy = true;
+          try {
+            const saved = await orderCollector.bind(store, id, async (shop) => {
+              const identity = await platforms.forShop(shop).verifyLogin(shop, 'check', () => {});
+              return { douyinShopId: identity?.douyinShopId };
+            });
+            return saved.id;
+          } finally {
+            shopLoginBusy = false;
+          }
+        },
+        true,
+      );
       handler(
         'shops:bind-browser',
         (payload: { shopId?: string; browserProfile?: Shop['browserProfile'] | null }) => {
@@ -1478,9 +1504,8 @@ else {
             throw new Error('登录参数不正确');
           const shop = store.all<Shop>('shops').find((s) => s.id === input.id);
           // 抖店手机号走短信验证码：密码本来就不存，登录态靠浏览器，不能被「未保存密码」挡住。
-          const loginPlatform = shop ? normalizePlatform(shop.platform) : 'pdd';
-          const smsLogin = loginPlatform === 'douyin' && shop?.loginMode === 'sms';
-          if (!shop?.credentialsSaved && !smsLogin) throw new Error('请先保存店铺账号密码');
+          if (!shop || (!shop.credentialsSaved && !usesBrowserLogin(shop)))
+            throw new Error('请先保存店铺账号密码');
           requireEnabledPlatform(shop.platform);
           if (input.mode === 'check' && lastLoginShopId !== shop.id)
             throw new Error('请先开始该店铺的重新登录');

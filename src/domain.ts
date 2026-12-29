@@ -1,4 +1,4 @@
-import type { Asset, ImageTarget, Product, Sku } from './types';
+import type { Asset, ImageTarget, Product, Shop, Sku } from './types';
 import { RIM_OPTIONS } from './pdd-rim';
 import type { PlatformId } from './platforms';
 export const uid = () => crypto.randomUUID();
@@ -89,6 +89,20 @@ export function imageUploadSizeLimit(
  * 所以只有拼多多需要它 —— 淘宝任务不该因为这一栏留空就被拦下。
  */
 export const requiresFreightTemplate = (platform: PlatformId) => platform !== 'taobao';
+export function usesBrowserLogin(shop: Shop) {
+  if (shop.browserProfile?.provider === 'order-collector')
+    return (
+      shop.loginMode === 'browser' &&
+      (shop.platform === 'taobao' || shop.platform === 'douyin') &&
+      /^order:[a-f0-9]{64}$/.test(shop.browserProfile.profileId)
+    );
+  return (
+    shop.loginMode === 'sms' &&
+    (shop.platform === 'douyin' ||
+      (shop.browserProfile?.provider === 'bitbrowser' &&
+        Boolean(shop.browserProfile.profileId?.trim())))
+  );
+}
 export const isStructuredProduct = (p: Product) =>
   ['运营模板 v2', '运营模板 v3', TAOBAO_TEMPLATE_FORMAT, DOUYIN_TEMPLATE_FORMAT].includes(
     p.templateFormat,

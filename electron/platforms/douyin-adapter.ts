@@ -155,7 +155,10 @@ export class DouyinAdapter implements PlatformAdapter {
   private async open(reuseTab = false, shop?: Shop): Promise<BrowserBridge> {
     if (this.bridge && reuseTab && this.bridge.sameProfile(shop?.browserProfile))
       return this.bridge;
-    const bridge = new BrowserBridge(DY.home, [DY.create, DY.list]);
+    const bridge =
+      shop?.browserProfile?.provider === 'order-collector' && this.bridge
+        ? this.bridge
+        : new BrowserBridge(DY.home, [DY.create, DY.list]);
     await bridge.connect(shop?.browserProfile);
     this.bridge = bridge;
     return bridge;
@@ -324,7 +327,7 @@ export class DouyinAdapter implements PlatformAdapter {
       status: 'running',
     });
     const bridge = await this.open(false, shop);
-    if (mode === 'relogin') {
+    if (mode === 'relogin' && shop.browserProfile?.provider !== 'order-collector') {
       await bridge.navigate(DY.home);
       const facts = await this.loginFacts(bridge);
       if (!facts.loginPage)
@@ -458,6 +461,12 @@ export class DouyinAdapter implements PlatformAdapter {
   private async enterShop(bridge: BrowserBridge, shop: Shop): Promise<void> {
     const cards = await bridge.eval<DyShopCard[] | null>(DY_SHOP_PICKER);
     if (!cards || !cards.length) return;
+    if (shop.browserProfile?.provider === 'order-collector')
+      throw new ExecutionError(
+        'shop_changed',
+        '请在订单采集窗口确认目标店铺，再重新核对',
+        'confirm_shop',
+      );
     await this.pickShopCard(bridge, cards, shop);
   }
 
@@ -490,6 +499,12 @@ export class DouyinAdapter implements PlatformAdapter {
     if (!bound) return; // 未绑定：交给 checkIdentity 提示去「核对登录」
     const current = await this.readDouyinShopId(bridge, shop).catch(() => '');
     if (current === bound) return;
+    if (shop.browserProfile?.provider === 'order-collector')
+      throw new ExecutionError(
+        'shop_changed',
+        '采集窗口的抖店编号与目标店铺不符或未读到，请重新核对',
+        'confirm_shop',
+      );
     await this.switchShop(bridge, shop, current);
     const after = await this.readDouyinShopId(bridge, shop).catch(() => '');
     if (after !== bound)

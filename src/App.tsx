@@ -315,9 +315,7 @@ export default function App() {
   );
   const canLaunchAnotherShop =
     !running ||
-    data.shops.some(
-      (s) => s.browserProfile?.provider === 'bitbrowser' && !runningShopIds.has(s.id),
-    );
+    data.shops.some((s) => Boolean(s.browserProfile?.profileId) && !runningShopIds.has(s.id));
   const progress = batchProgress(data.tasks, progressIds);
   const openProgress = (ids: string[], mergeRunning = false) => {
     const nextIds =
@@ -1667,6 +1665,9 @@ export default function App() {
         <ShopPicker
           shops={data.shops}
           count={chosen.length}
+          bitStatus={bitStatus}
+          checkingBrowser={checkingBrowser}
+          onRefreshBrowser={() => checkBrowser(false)}
           encryptionAvailable={data.encryptionAvailable}
           onShopSaved={async (shopId) => {
             await refresh();

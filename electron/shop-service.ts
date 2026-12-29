@@ -44,6 +44,8 @@ export class ShopService {
     if (raw.id && this.isBusy(raw.id))
       throw new Error('该店铺正在执行任务，请暂停并等待任务结束后再修改');
     const existing = this.store.all<Shop>('shops').find((s) => s.id === raw.id);
+    if (existing?.browserProfile?.provider === 'order-collector')
+      throw Error('订单采集店铺的登录信息由指标看板管理，请在该处核对');
     if (raw.id && !existing) throw new Error('店铺不存在，请刷新后重试');
     // 编辑时未选择平台则沿用原平台，避免把已保存的店铺误改成默认平台。
     const platform = isPlatformId(raw.platform)
@@ -209,6 +211,8 @@ export class ShopService {
     const allShops = this.store.all<Shop>('shops');
     const existing = allShops.find((s) => s.id === shopId);
     if (!existing) throw new Error('店铺不存在，请刷新后重试');
+    if (existing.browserProfile?.provider === 'order-collector')
+      throw Error('该店已关联订单采集窗口，不能改绑比特窗口');
     const platform = normalizePlatform(existing.platform);
     const others = allShops.filter((s) => s.id !== shopId);
 

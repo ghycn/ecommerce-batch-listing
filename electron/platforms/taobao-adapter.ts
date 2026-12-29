@@ -90,7 +90,7 @@ export class TaobaoAdapter {
     mode: 'relogin' | 'check',
     onEvent: (event: ShopLoginEvent) => void,
   ) {
-    if (mode === 'relogin') {
+    if (mode === 'relogin' || shop.browserProfile?.provider === 'order-collector') {
       const startedAt = new Date().toISOString(),
         start = performance.now();
       onEvent({ name: '连接浏览器并打开千牛后台', startedAt, status: 'running' });

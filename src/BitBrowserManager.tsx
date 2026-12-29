@@ -731,6 +731,7 @@ export function BitBrowserManager({
               {visibleShops.map((shop) => {
                 const pId = normalizePlatform(shop.platform);
                 const meta = platformMeta(pId);
+                const orderSession = shop.browserProfile?.provider === 'order-collector';
                 const bound =
                   shop.browserProfile?.provider === 'bitbrowser' ? shop.browserProfile : undefined;
                 const live = bound ? profileById.get(bound.profileId) : undefined;
@@ -758,16 +759,24 @@ export function BitBrowserManager({
                               已绑定
                             </span>
                           ) : (
-                            <span className="bit-pill muted">未绑定比特窗口</span>
+                            <span className="bit-pill muted">
+                              {orderSession ? '订单采集窗口' : '未绑定比特窗口'}
+                            </span>
                           )}
                         </div>
-                        <p className="bit-shop-account">{maskAccountDisplay(shop.account)}</p>
+                        <p className="bit-shop-account">
+                          {orderSession ? '由订单采集管理登录' : maskAccountDisplay(shop.account)}
+                        </p>
                       </div>
                     </div>
 
                     <div className="bit-shop-card-divider" />
 
-                    {bound ? (
+                    {orderSession ? (
+                      <div className="bit-shop-card-bottom">
+                        此店复用订单采集的窗口，无需绑定比特浏览器。
+                      </div>
+                    ) : bound ? (
                       <div className="bit-shop-card-bottom">
                         <div className="bit-bound-window">
                           <span className="bit-seq-badge">

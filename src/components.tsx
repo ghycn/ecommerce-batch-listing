@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { webDebug } from './dev-mode';
+import { shopPickerOptions, type SupportedOrderShop } from './order-shops';
 import {
   X,
   CheckCircle2,
@@ -23,6 +25,7 @@ import type {
   BitBrowserListResult,
   BitBrowserProfileInfo,
   ImageTarget,
+  OrderShopDirectory,
   Product,
   Shop,
   ShopBrowserProfile,
@@ -1242,6 +1245,28 @@ export function Recognition({
     </>
   );
 }
+function bitShopInput(
+  name: string,
+  platform: PlatformId,
+  profile: BitBrowserProfileInfo,
+  apiUrl?: string,
+): ShopInput {
+  return {
+    platform,
+    name,
+    account: `bit_${profile.seq}_${profile.id.slice(0, 6)}`,
+    password: '',
+    loginMode: 'sms',
+    browserProfile: {
+      provider: 'bitbrowser',
+      profileId: profile.id,
+      profileSeq: profile.seq,
+      profileName: profile.name,
+      apiUrl,
+    },
+  };
+}
+
 export function ShopManagement({
   shops,
   selectedId,
@@ -1439,6 +1464,7 @@ export function ShopManagement({
                 <tbody>
                   {visible.map((shop) => {
                     const boundId = shop.douyinShopId || (shop.mallId ? String(shop.mallId) : '');
+                    const orderSession = shop.browserProfile?.provider === 'order-collector';
                     const bitBrowserSession =
                       !shop.credentialsSaved &&
                       Boolean(shop.browserProfile?.profileId) &&
@@ -1446,6 +1472,7 @@ export function ShopManagement({
                     const canLogin =
                       meta.enabled &&
                       (shop.credentialsSaved ||
+                        orderSession ||
                         bitBrowserSession ||
                         shopCanLoginWithoutPassword(
                           String(shop.platform || ''),
@@ -1508,6 +1535,8 @@ export function ShopManagement({
                                           ? ` #${shop.browserProfile.profileSeq}`
                                           : ''}
                                       </button>
+                                    ) : orderSession ? (
+                                      <span className="shop-unbound-tag">订单采集</span>
                                     ) : onBindBrowser ? (
                                       <button
                                         type="button"
@@ -1532,23 +1561,27 @@ export function ShopManagement({
                         </td>
                         <td>
                           <span className="shop-account" title={maskAccount(shop.account)}>
-                            {maskAccount(shop.account)}
+                            {orderSession ? '由订单采集管理' : maskAccount(shop.account)}
                           </span>
                         </td>
                         <td>
                           <span
                             className={`saved-credential${
-                              shop.credentialsSaved || smsMode ? ' is-ready' : ' is-missing'
+                              shop.credentialsSaved || smsMode || orderSession
+                                ? ' is-ready'
+                                : ' is-missing'
                             }`}
                           >
                             <ShieldCheck size={13} strokeWidth={1.75} />
-                            {shop.credentialsSaved
-                              ? '密码已保存'
-                              : bitBrowserSession
-                                ? '比特窗口 · 免密浏览器态'
-                                : smsMode
-                                  ? '短信登录 · 浏览器态'
-                                  : '待补充密码'}
+                            {orderSession
+                              ? '复用采集窗口'
+                              : shop.credentialsSaved
+                                ? '密码已保存'
+                                : bitBrowserSession
+                                  ? '比特窗口 · 免密浏览器态'
+                                  : smsMode
+                                    ? '短信登录 · 浏览器态'
+                                    : '待补充密码'}
                           </span>
                         </td>
                         <td className="align-right" onClick={(e) => e.stopPropagation()}>
@@ -1644,21 +1677,23 @@ export function ShopManagement({
           style={{ top: menu.top, right: menu.right }}
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            role="menuitem"
-            className="platform-popover-item"
-            onClick={() => {
-              const targetShop = menu.shop;
-              setMenu(null);
-              onSelect(targetShop.id);
-              onEdit(targetShop);
-            }}
-          >
-            <Pencil size={14} strokeWidth={1.75} />
-            <span>编辑登录信息</span>
-          </button>
-          {onBindBrowser ? (
+          {menu.shop.browserProfile?.provider !== 'order-collector' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="platform-popover-item"
+              onClick={() => {
+                const targetShop = menu.shop;
+                setMenu(null);
+                onSelect(targetShop.id);
+                onEdit(targetShop);
+              }}
+            >
+              <Pencil size={14} strokeWidth={1.75} />
+              <span>编辑登录信息</span>
+            </button>
+          )}
+          {onBindBrowser && menu.shop.browserProfile?.provider !== 'order-collector' ? (
             <button
               type="button"
               role="menuitem"
@@ -1745,22 +1780,10 @@ export function ShopManagement({
                         const prof = bitStatus.profiles.find((p) => p.id === pid);
                         if (!prof) continue;
                         const cleanName = (prof.name || `比特窗口#${prof.seq}`).trim().slice(0, 40);
-                        const acc = `bit_${prof.seq}_${prof.id.slice(0, 6)}`;
                         try {
-                          latestWs = await window.desktop.saveShop({
-                            platform,
-                            name: cleanName,
-                            account: acc,
-                            password: '',
-                            loginMode: 'sms',
-                            browserProfile: {
-                              provider: 'bitbrowser',
-                              profileId: prof.id,
-                              profileSeq: prof.seq,
-                              profileName: prof.name,
-                              apiUrl: bitStatus.apiUrl,
-                            },
-                          });
+                          latestWs = await window.desktop.saveShop(
+                            bitShopInput(cleanName, platform, prof, bitStatus.apiUrl),
+                          );
                           importedCount += 1;
                         } catch (e) {
                           errors.push(`${cleanName}：${(e as Error).message}`);
@@ -2368,7 +2391,11 @@ export type ShopPickerSelection = {
 };
 
 export function ShopPicker({
-  shops,
+  shops: allShops,
+  targetPlatform,
+  bitStatus,
+  checkingBrowser,
+  onRefreshBrowser,
   count,
   onClose,
   onPrepared,
@@ -2376,12 +2403,48 @@ export function ShopPicker({
   onShopSaved,
 }: {
   shops: Shop[];
+  targetPlatform?: PlatformId;
+  bitStatus: BitBrowserListResult | null;
+  checkingBrowser: boolean;
+  onRefreshBrowser: () => void;
   count: number;
   onClose: () => void;
   onPrepared: (selections: ShopPickerSelection[]) => Promise<void>;
   encryptionAvailable: boolean;
   onShopSaved: (id: string) => Promise<void>;
 }) {
+  const [directory, setDirectory] = useState<OrderShopDirectory | null>(null);
+  const [reload, setReload] = useState(0);
+  const [binding, setBinding] = useState<SupportedOrderShop | null>(null);
+  const [verifying, setVerifying] = useState('');
+  useEffect(() => {
+    let active = true;
+    window.desktop.listOrderShops().then(
+      (result) => {
+        if (active) setDirectory(result);
+      },
+      () => {
+        if (active) setDirectory({ status: 'unavailable', shops: [] });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [reload]);
+  const { shops, pending, other } = shopPickerOptions(
+    webDebug && !directory ? [] : allShops,
+    directory?.shops ?? [],
+    targetPlatform,
+    webDebug,
+  );
+  const directoryNote = !directory
+    ? '正在读取订单采集库…'
+    : {
+        ready: `订单采集库共 ${directory.shops.length} 家${targetPlatform ? ` · ${platformMeta(targetPlatform).label}匹配 ${directory.shops.length - other.length} 家` : ''}`,
+        missing: '未找到订单采集库',
+        busy: '订单采集库正在更新，请稍后刷新',
+        unavailable: '订单采集库读取失败，请检查本机配置',
+      }[directory.status];
   const [chosenIds, setChosenIds] = useState<string[]>([]);
   const [diffEnabled, setDiffEnabled] = useState(false);
   const [activeRuleShopId, setActiveRuleShopId] = useState('');
@@ -2390,29 +2453,52 @@ export function ShopPicker({
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
 
+  const verifyOrderShop = async (shop: SupportedOrderShop) => {
+    setBusy(true);
+    setError('');
+    setVerifying(shop.id);
+    try {
+      const id = await window.desktop.bindOrderShop(shop.id);
+      await onShopSaved(id);
+      setChosenIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
+    } catch (e) {
+      setError(`「${shop.name}」未关联。${(e as Error).message}`);
+    } finally {
+      setVerifying('');
+      setBusy(false);
+    }
+  };
+
   const selectedShops = chosenIds
     .map((id) => shops.find((s) => s.id === id))
-    .filter((s): s is Shop => Boolean(s));
+    .filter(
+      (s): s is Shop =>
+        !!s &&
+        (s.browserProfile?.provider !== 'order-collector' ||
+          !!directory?.shops.some(
+            (entry) => entry.id === s.browserProfile?.profileId && entry.session === 'saved',
+          )),
+    );
   const isMultiShop = selectedShops.length >= 2;
   const effectiveActiveShopId = selectedShops.some((s) => s.id === activeRuleShopId)
     ? activeRuleShopId
     : selectedShops[0]?.id || '';
   const activeDraft = ruleDrafts[effectiveActiveShopId] || EMPTY_SHOP_RULE_DRAFT;
 
-  const extensionShopCount = selectedShops.filter(
-    (s) => s.browserProfile?.provider !== 'bitbrowser',
-  ).length;
-  const duplicateBitProfile = (() => {
+  const extensionShopCount = selectedShops.filter((s) => !s.browserProfile?.profileId).length;
+  const duplicateProfile = (() => {
     const seen = new Set<string>();
     for (const s of selectedShops) {
-      if (s.browserProfile?.provider === 'bitbrowser' && s.browserProfile.profileId) {
-        if (seen.has(s.browserProfile.profileId)) return true;
-        seen.add(s.browserProfile.profileId);
+      if (s.browserProfile?.profileId) {
+        const key = s.browserProfile.provider + ':' + s.browserProfile.profileId;
+        if (seen.has(key)) return true;
+        seen.add(key);
       }
     }
     return false;
   })();
-  const hasChannelConflict = isMultiShop && (extensionShopCount >= 2 || duplicateBitProfile);
+  const hasChannelConflict =
+    !webDebug && isMultiShop && (extensionShopCount >= 2 || duplicateProfile);
 
   const invalidSelected = selectedShops.find((s) => {
     const m = platformMeta(s.platform);
@@ -2484,26 +2570,31 @@ export function ShopPicker({
     <>
       <Modal
         title="选择目标店铺"
-        subtitle={`已选 ${count} 件商品，可单选 1 家或多选多家店铺并发上新。`}
+        subtitle={`已选 ${count} 件商品，可选择一家或多家店铺${webDebug ? '模拟上架' : '保存草稿'}。`}
         onClose={onClose}
-        busy={busy || adding}
+        busy={busy || adding || !!binding}
         footer={
           <>
             <span className="footer-note">
-              {invalidSelected
-                ? !platformMeta(invalidSelected.platform).enabled
-                  ? `${platformMeta(invalidSelected.platform).label}暂未开放`
-                  : platformMeta(invalidSelected.platform).draftPendingMessage
-                : hasChannelConflict
-                  ? '多店并发需各自绑定独立比特窗口，不能共用扩展或同一窗口'
-                  : isMultiShop
-                    ? `将并发向 ${selectedShops.length} 家店铺填写并保存草稿${diffEnabled ? '（已启用差异化防重）' : ''}`
-                    : '默认通过已绑定的比特浏览器窗口填写并保存到后台草稿箱'}
+              {selectedShops.length * count > 200
+                ? '合计超过 200 个任务，请减少商品或店铺数量'
+                : invalidSelected
+                  ? !platformMeta(invalidSelected.platform).enabled
+                    ? `${platformMeta(invalidSelected.platform).label}暂未开放`
+                    : platformMeta(invalidSelected.platform).draftPendingMessage
+                  : hasChannelConflict
+                    ? '多店并发需要独立的店铺窗口，不能共用扩展或同一窗口'
+                    : webDebug
+                      ? '仅在当前网页模拟上架，不会写入真实店铺'
+                      : isMultiShop
+                        ? `将并发向 ${selectedShops.length} 家店铺填写并保存草稿${diffEnabled ? '（已启用差异化防重）' : ''}`
+                        : '使用对应店铺窗口核验身份后填写并保存草稿'}
             </span>
             <button
               className="button primary"
               disabled={
                 !selectedShops.length ||
+                selectedShops.length * count > 200 ||
                 busy ||
                 adding ||
                 Boolean(invalidSelected) ||
@@ -2528,11 +2619,15 @@ export function ShopPicker({
                 }
               }}
             >
-              {busy
-                ? '启动中…'
-                : isMultiShop
-                  ? `并发启动 ${selectedShops.length} 家店铺并保存草稿`
-                  : '开始填写并保存草稿'}
+              {verifying
+                ? '正在核对登录…'
+                : busy
+                  ? '启动中…'
+                  : webDebug
+                    ? '模拟上架'
+                    : isMultiShop
+                      ? `并发启动 ${selectedShops.length} 家店铺并保存草稿`
+                      : '开始填写并保存草稿'}
             </button>
           </>
         }
@@ -2543,17 +2638,34 @@ export function ShopPicker({
               {error}
             </div>
           ) : null}
-          <div className="picker-heading">
-            <span>
-              {shops.length
-                ? `已保存 ${shops.length} 家店铺${selectedShops.length ? ` · 已勾选 ${selectedShops.length} 家` : ''}`
-                : '还没有保存店铺'}
+          <div className="picker-heading order-shop-heading">
+            <span role="status">
+              {directoryNote}
+              {selectedShops.length ? ` · 已勾选 ${selectedShops.length} 家` : ''}
             </span>
-            <button className="text-button" disabled={busy} onClick={() => setAdding(true)}>
-              <Plus size={16} />
-              添加店铺
+            <button
+              className="text-button"
+              disabled={busy || !directory}
+              onClick={() => {
+                if (webDebug) setChosenIds([]);
+                setDirectory(null);
+                setReload((n) => n + 1);
+              }}
+            >
+              刷新店铺
             </button>
+            {!webDebug && (
+              <button className="text-button" disabled={busy} onClick={() => setAdding(true)}>
+                <Plus size={16} />
+                添加店铺
+              </button>
+            )}
           </div>
+          {directory?.collectorOffline && (
+            <div className="quiet-note">
+              在本机打开订单采集的「指标看板」网页版后刷新店铺，即可检查可复用的登录。
+            </div>
+          )}
           {shops.length ? (
             <div className="shop-options">
               {shops.map((shop) => {
@@ -2562,8 +2674,14 @@ export function ShopPicker({
                 const platformGlyph =
                   platformId === 'pdd' ? '拼' : platformId === 'taobao' ? '淘' : '抖';
                 const boundId = shop.douyinShopId || (shop.mallId ? String(shop.mallId) : '');
-                const checked = chosenIds.includes(shop.id);
-                const disabledShop = busy || !shopMeta.enabled || !shopMeta.draftPublishing;
+                const checked = selectedShops.some((s) => s.id === shop.id);
+                const linked = shop.browserProfile?.provider === 'order-collector';
+                const entry = directory?.shops.find(
+                  (s) => s.id === (linked ? shop.browserProfile?.profileId : shop.id),
+                );
+                const unavailable = linked && entry?.session !== 'saved';
+                const disabledShop =
+                  busy || unavailable || !shopMeta.enabled || !shopMeta.draftPublishing;
                 const statusTone = !shopMeta.enabled
                   ? 'neutral'
                   : shopMeta.draftPublishing
@@ -2581,7 +2699,9 @@ export function ShopPicker({
                 return (
                   <label
                     className={`shop-option ${checked ? 'selected' : ''} ${
-                      !shopMeta.enabled || !shopMeta.draftPublishing ? 'disabled' : ''
+                      unavailable || !shopMeta.enabled || !shopMeta.draftPublishing
+                        ? 'disabled'
+                        : ''
                     }`}
                     key={shop.id}
                   >
@@ -2601,37 +2721,115 @@ export function ShopPicker({
                         <span className="shop-option-name">{shop.name}</span>
                         <span className="shop-option-platform">{shopMeta.label}</span>
                       </strong>
-                      <span className="shop-option-meta">
-                        <span>{maskAccount(shop.account)}</span>
-                        <span className="shop-option-sep" aria-hidden="true">
-                          ·
+                      {linked ? (
+                        <span className="shop-option-meta">
+                          {unavailable
+                            ? '请在指标看板确认登录后刷新店铺'
+                            : '复用采集登录 · 执行前再次核验'}
                         </span>
-                        {(() => {
-                          const bind = shopBindMeta(shop, platformId, boundId);
-                          return (
-                            <span
-                              className={bind.bound ? 'shop-option-bound' : 'shop-option-unbound'}
-                            >
-                              {bind.label}
-                            </span>
-                          );
-                        })()}
-                      </span>
+                      ) : webDebug ? (
+                        <span className="shop-option-meta">
+                          {entry?.session === 'saved'
+                            ? '已保存会话 · 请在桌面版核对'
+                            : shop.id.startsWith('order:')
+                              ? '订单采集 · 登录未核验'
+                              : '示例店铺'}
+                        </span>
+                      ) : (
+                        <span className="shop-option-meta">
+                          <span>{maskAccount(shop.account)}</span>
+                          <span className="shop-option-sep" aria-hidden="true">
+                            ·
+                          </span>
+                          {(() => {
+                            const bind = shopBindMeta(shop, platformId, boundId);
+                            return (
+                              <span
+                                className={bind.bound ? 'shop-option-bound' : 'shop-option-unbound'}
+                              >
+                                {bind.label}
+                              </span>
+                            );
+                          })()}
+                        </span>
+                      )}
                     </div>
-                    <span className={`status ${statusTone}`}>{statusText}</span>
+                    <span className={`status ${webDebug || unavailable ? 'neutral' : statusTone}`}>
+                      {webDebug
+                        ? '仅模拟'
+                        : linked
+                          ? unavailable
+                            ? '未连接'
+                            : '采集窗口'
+                          : statusText}
+                    </span>
                   </label>
                 );
               })}
             </div>
-          ) : (
+          ) : !pending.length && !webDebug ? (
             <p>
               点击“添加店铺”保存账号（抖店手机号用短信验证码，不用密码），完成后会回到这里并选中新店铺。
             </p>
+          ) : null}
+          {pending.length > 0 && (
+            <div className="shop-options" aria-label="待配置的订单采集店铺">
+              {pending.map((shop) => (
+                <button
+                  type="button"
+                  className="shop-option"
+                  key={shop.id}
+                  disabled={busy}
+                  onClick={() => {
+                    if (shop.session === 'saved') return void verifyOrderShop(shop);
+                    setBinding(shop);
+                    onRefreshBrowser();
+                  }}
+                >
+                  <span className={`platform-icon platform-${shop.platform}`} aria-hidden="true">
+                    {platformMeta(shop.platform).label[0]}
+                  </span>
+                  <div className="shop-option-body">
+                    <strong>
+                      <span className="shop-option-name">{shop.name}</span>
+                      <span className="shop-option-platform">{shop.channel}</span>
+                    </strong>
+                    <span className="shop-option-meta">
+                      {shop.session === 'saved'
+                        ? '本机采集已保存会话 · 将打开后台核验'
+                        : shop.session === 'missing'
+                          ? '请先在指标看板登录后刷新，或绑定比特窗口'
+                          : '订单采集 · 登录未核验'}
+                    </span>
+                  </div>
+                  <span className="text-button">
+                    {verifying === shop.id
+                      ? '正在核对…'
+                      : shop.session === 'saved'
+                        ? '复用登录并核对'
+                        : '绑定上架窗口'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {other.length > 0 && (
+            <details className="order-shop-other">
+              <summary>其他平台店铺（{other.length} 家）</summary>
+              {other.map((shop) => (
+                <div key={shop.id}>
+                  <span>
+                    {shop.channel} · {shop.name}
+                  </span>
+                  <span>{shop.platform ? '与商品目标平台不符' : '暂不支持上架'}</span>
+                </div>
+              ))}
+            </details>
           )}
           {hasChannelConflict ? (
             <div className="error-message" role="alert">
-              {duplicateBitProfile
-                ? '所选多家店铺绑定了同一个比特窗口，并发上新前请为每家店铺分配独立的比特 Chrome 窗口。'
+              {duplicateProfile
+                ? '所选店铺共用同一个窗口，请为每家店铺选择独立窗口。'
                 : '检测到 2 家以上所选店铺使用「系统浏览器（扩展兼容模式）」，并发上新请先在店铺管理绑定独立的比特浏览器窗口。'}
             </div>
           ) : null}
@@ -2820,11 +3018,12 @@ export function ShopPicker({
           <div className="connection-note">
             <AlertCircle size={16} />
             <p>
-              默认通过各店铺绑定的比特浏览器 Chrome
-              窗口免扩展直连，勾选多家店铺可一键并发上新；已有正确登录状态时直接继续。
+              {webDebug
+                ? '网页仅模拟上架，不会登录或提交到商家后台。'
+                : '可复用本机订单采集已保存的登录。首次核对成功后仅在商品运营台保存关联，不会自动提交商品。'}
             </p>
           </div>
-          {selectedShops.length && !invalidSelected ? (
+          {selectedShops.length && !invalidSelected && !webDebug ? (
             <section className="preflight-note">
               <strong>所选店铺执行前还需核验</strong>
               <ul>
@@ -2840,9 +3039,37 @@ export function ShopPicker({
           ) : null}
         </div>
       </Modal>
+      {binding ? (
+        <BitBrowserPickerModal
+          title={`为「${binding.name}」绑定上架窗口`}
+          shopName={binding.name}
+          platform={binding.platform}
+          shops={allShops}
+          profiles={bitStatus?.profiles || []}
+          available={Boolean(bitStatus?.available)}
+          loading={checkingBrowser}
+          errorMessage={bitStatus?.message}
+          onRefresh={onRefreshBrowser}
+          confirmLabel="保存到商品运营台并选中"
+          onConfirm={async (profile) => {
+            const next = await window.desktop.saveShop(
+              bitShopInput(binding.name, binding.platform, profile, bitStatus?.apiUrl),
+            );
+            const saved = next.shops.find(
+              (s) => s.platform === binding.platform && s.browserProfile?.profileId === profile.id,
+            );
+            if (!saved) throw Error('请到店铺管理核对已保存的店铺');
+            await onShopSaved(saved.id);
+            setChosenIds((ids) => [...ids, saved.id]);
+            setBinding(null);
+          }}
+          onClose={() => setBinding(null)}
+        />
+      ) : null}
       {adding ? (
         <ShopEditor
-          shops={shops}
+          shops={allShops}
+          platform={targetPlatform}
           encryptionAvailable={encryptionAvailable}
           onClose={() => setAdding(false)}
           onSaved={async (id) => {

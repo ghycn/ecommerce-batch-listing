@@ -19,6 +19,7 @@ export function ShopLogin({
   onVerified?: () => void;
 }) {
   const [result, setResult] = useState<ShopLoginResult | null>(null);
+  const orderSession = shop.browserProfile?.provider === 'order-collector';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const submitted = useRef(false);
@@ -38,7 +39,7 @@ export function ShopLogin({
       const next = await window.desktop.loginShop({ id: shop.id, mode });
       setResult(next);
       if (next.status === 'succeeded') onVerified?.();
-      if (next.errorCode === 'browser_unavailable') onBrowserSetup();
+      if (!orderSession && next.errorCode === 'browser_unavailable') onBrowserSetup();
     } catch (e) {
       setError((e as Error).message);
       if ((e as Error).message.includes('浏览器连接未就绪')) onBrowserSetup();
@@ -60,13 +61,15 @@ export function ShopLogin({
           <span className="footer-note">
             {result?.durationMs !== undefined
               ? `本次耗时 ${(result.durationMs / 1000).toFixed(1)} 秒`
-              : '使用本机保存的登录信息'}
+              : orderSession
+                ? '只核对订单采集窗口中的身份'
+                : '使用本机保存的登录信息'}
           </span>
           <div className="button-group">
             <button className="button" disabled={busy} onClick={onClose}>
               {succeeded ? '完成' : '关闭'}
             </button>
-            {!result || succeeded ? (
+            {orderSession || !result || succeeded ? (
               <button
                 className="button primary"
                 disabled={busy}
@@ -74,7 +77,15 @@ export function ShopLogin({
                 onClick={() => void run('relogin')}
               >
                 <LogIn size={15} />
-                {busy ? '正在登录…' : meta.draftPublishing ? '退出并重新登录' : '打开登录页登录'}
+                {orderSession
+                  ? busy
+                    ? '正在核对…'
+                    : '核对采集窗口'
+                  : busy
+                    ? '正在登录…'
+                    : meta.draftPublishing
+                      ? '退出并重新登录'
+                      : '打开登录页登录'}
               </button>
             ) : (
               <>
@@ -104,7 +115,11 @@ export function ShopLogin({
       }
     >
       <div className="modal-body shop-login-body">
-        <p>{meta.loginHint}</p>
+        <p>
+          {orderSession
+            ? '使用本机指标看板已保存的店铺登录。若会话过期，请在指标看板登录后重新核对。'
+            : meta.loginHint}
+        </p>
         {error ? (
           <div className="error-message" role="alert">
             {error}

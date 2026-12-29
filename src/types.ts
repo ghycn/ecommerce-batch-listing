@@ -135,7 +135,7 @@ export type Product = {
   /** 商品视频 ID（视频空间里的 videoId，先人工上传一次再复用）。 */
   videoId?: string;
 };
-export type ShopLoginMode = 'password' | 'sms';
+export type ShopLoginMode = 'password' | 'sms' | 'browser';
 export type ShopLoginObservation = {
   status:
     | 'awaiting_verification'
@@ -146,8 +146,8 @@ export type ShopLoginObservation = {
   checkedAt: string;
 };
 export type ShopBrowserProfile = {
-  provider: 'bitbrowser';
-  /** 比特浏览器窗口唯一 ID（32 位字符串）。 */
+  provider: 'bitbrowser' | 'order-collector';
+  /** 比特窗口 ID 或订单采集目录的匿名标识。连接地址只能由主进程解析。 */
   profileId: string;
   /** 比特浏览器窗口序号（用于界面展示，如 #3）。 */
   profileSeq?: number;
@@ -197,6 +197,22 @@ export type ShopListingRule = {
   /** 商品标题后缀。 */
   titleSuffix?: string;
 };
+/** 订单采集库的只读目录项，不含登录信息，也不是上架授权。 */
+export type OrderShop = {
+  id: string;
+  name: string;
+  channel: string;
+  platform: PlatformId | null;
+  /** 采集服务只报告本机是否保存了会话，通过后台身份核对前不能视为已登录。 */
+  session?: 'saved' | 'missing';
+};
+
+export type OrderShopDirectory = {
+  status: 'ready' | 'missing' | 'busy' | 'unavailable';
+  collectorOffline?: boolean;
+  shops: OrderShop[];
+};
+
 export type Shop = {
   id: string;
   name: string;
@@ -775,6 +791,8 @@ export interface DesktopApi {
   supplement(): Promise<Asset[] | null>;
   saveProducts(products: Product[]): Promise<Workspace>;
   removeProducts(ids: string[]): Promise<Workspace>;
+  listOrderShops(): Promise<OrderShopDirectory>;
+  bindOrderShop(directoryId: string): Promise<string>;
   saveShop(input: ShopInput): Promise<Workspace>;
   /** 删除店铺记录：商品资料与执行记录不动。 */
   removeShop(id: string): Promise<Workspace>;

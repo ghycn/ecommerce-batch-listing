@@ -15,6 +15,7 @@ import type {
 
 /** 核对成功后带回的店铺后台身份；拼多多提供编号，淘宝暂不提供。 */
 export type VerifiedIdentity = {
+  douyinShopId?: string;
   mallId?: number;
   userId?: number;
   username?: string;

@@ -259,7 +259,7 @@ export class TaobaoLogin {
   }
   async run(shop: Shop, mode: 'reuse' | 'relogin' | 'check' = 'relogin') {
     this.lastState = undefined;
-    if (mode === 'check') {
+    if (mode === 'check' || shop.browserProfile?.provider === 'order-collector') {
       await this.step('核对千牛后台店铺', () => this.verify(shop));
       return;
     }

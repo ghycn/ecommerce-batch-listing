@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ExecutionError } from './execution';
 import { BridgeSetup } from './bridge-setup';
 import { BitBrowserClient } from './bitbrowser-client';
+import { orderCollector } from './order-collector';
 import { CdpTransport } from './cdp-transport';
 import type { ShopBrowserProfile } from '../src/types';
 
@@ -70,6 +71,7 @@ export class BrowserBridge {
   private readonly session = `goods-workspace-${randomUUID()}`;
   sameProfile(next?: ShopBrowserProfile): boolean {
     const a = this.activeProfile;
+    if (next?.provider === 'order-collector' && !this.cdp?.connected) return false;
     if (!a && !next) return true;
     if (!a || !next) return false;
     return (
@@ -135,6 +137,28 @@ export class BrowserBridge {
     }
   }
   async connect(profile?: ShopBrowserProfile) {
+    if (profile?.provider === 'order-collector') {
+      // 专用商品标签页。不能通过 find_tab 抢占订单采集正在使用的页面。
+      const ws = await orderCollector.open(profile.profileId);
+      const reuse = this.sameProfile(profile) && this.cdp?.wsUrl === ws;
+      if (!reuse) {
+        this.cdp?.close();
+        this.cdp = new CdpTransport(ws);
+        await this.cdp.connect();
+        this.activeProfile = { ...profile };
+      }
+      try {
+        this.checkTab(
+          await this.call<TabResult>('navigate', { url: this.startUrl, newTab: !reuse }),
+        );
+      } catch (error) {
+        this.cdp?.close();
+        this.cdp = undefined;
+        this.activeProfile = undefined;
+        throw error;
+      }
+      return;
+    }
     if (profile?.provider === 'bitbrowser') {
       if (!this.cdp?.connected || !this.sameProfile(profile)) {
         this.cdp?.close();

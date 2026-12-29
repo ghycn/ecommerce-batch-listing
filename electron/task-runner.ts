@@ -10,7 +10,12 @@ import {
   type ExecutionContext,
   type PlatformAdapter,
 } from './execution';
-import { isTaobaoProduct, problems, requiresFreightTemplate } from '../src/domain';
+import {
+  isTaobaoProduct,
+  problems,
+  requiresFreightTemplate,
+  usesBrowserLogin,
+} from '../src/domain';
 import { applyShopListingRule, normalizeShopListingRule } from '../src/shop-listing-rule';
 import { normalizePlatform, platformMeta, requireEnabledPlatform } from '../src/platforms';
 import type { PlatformId } from '../src/platforms';
@@ -53,8 +58,7 @@ export function prepareTasks(
   // 抖店只认 getSchema.context.shop_id 绑定；没有绑定就不允许建任务，避免把资料写进错店。
   if (platform === 'douyin' && !String(shop.douyinShopId || '').trim())
     throw new Error('请先在店铺管理完成抖店登录核对，读取并绑定店铺编号后再执行');
-  const smsLogin = platform === 'douyin' && shop.loginMode === 'sms';
-  if (!smsLogin && !shop.credentialsSaved) throw new Error('请先保存店铺账号密码');
+  if (!usesBrowserLogin(shop) && !shop.credentialsSaved) throw new Error('请先保存店铺账号密码');
   const meta = requireEnabledPlatform(platform);
   if (!meta.draftPublishing) throw new Error(meta.draftPendingMessage);
   if (
@@ -173,13 +177,16 @@ export function clampMaxConcurrentShops(value: unknown): number {
 
 /**
  * 浏览器通道隔离键：
- * - 绑定比特浏览器的店铺按窗口 ID 独立成通道，不同窗口可并行；
+ * - 比特浏览器、订单采集均按各自的窗口 ID 隔离；
  * - 未绑定隔离浏览器的店铺共用系统扩展单通道（extension），严格串行。
  */
 export function channelKeyForShop(shop?: Pick<Shop, 'browserProfile'>): string {
   const profile = shop?.browserProfile;
-  if (profile?.provider === 'bitbrowser' && profile.profileId) {
-    return `bitbrowser:${profile.profileId}`;
+  if (
+    profile?.profileId &&
+    (profile.provider === 'bitbrowser' || profile.provider === 'order-collector')
+  ) {
+    return `${profile.provider}:${profile.profileId}`;
   }
   return 'extension';
 }
