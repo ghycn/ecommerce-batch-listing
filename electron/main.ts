@@ -83,13 +83,14 @@ import {
 import { ShopCollector } from './shop-collector';
 import { TaobaoCollector } from './platforms/taobao-collector';
 import { DouyinCollector } from './douyin-collector';
+import { JdCollector } from './platforms/jd-collector';
 import { attributeSheetWorkbook } from './douyin-attribute-sheet';
 import { fetchCategoryAttributes } from './douyin-attribute-service';
 import { DouyinApiDraft } from './platforms/douyin-api-draft';
 import { AppUpdater } from './app-updater';
 import { LocalMcpServer, LISTING_SOP_TEXT } from './mcp-server';
 import { prepareAutomaticInstall, acknowledgeAutomaticInstall } from './auto-install';
-import { isTaobaoProduct } from '../src/domain';
+import { isJdProduct, isTaobaoProduct } from '../src/domain';
 import type {
   AgentConfigInput,
   AiImageCommitRequest,
@@ -142,12 +143,14 @@ let lastLoginShopId = '';
 let collector: ShopCollector;
 let taobaoCollector: TaobaoCollector;
 let douyinCollector: DouyinCollector;
+let jdCollector: JdCollector;
 /** MCP 专用隔离采集器：独立缓存目录、静默 emit，绝不干扰桌面「店铺商品采集」页面状态。 */
 let mcpPddCollector: ShopCollector;
 let mcpTaobaoCollector: TaobaoCollector;
 let mcpDouyinCollector: DouyinCollector;
+let mcpJdCollector: JdCollector;
 /** 当前活动的采集器：按店铺平台在 collection:list 时切换。 */
-let activeCollector: ShopCollector | TaobaoCollector | DouyinCollector;
+let activeCollector: ShopCollector | TaobaoCollector | DouyinCollector | JdCollector;
 const root = () => app.getAppPath();
 const resource = (...segments: string[]) =>
   path.join(
@@ -697,6 +700,9 @@ else {
             if (typeof p.taobao[key] !== 'string' || p.taobao[key].length > 200)
               throw Error('淘宝发品设置格式不正确');
         }
+        if (isJdProduct(p) && original.jd && typeof original.jd === 'object') {
+          p.jd = { ...original.jd };
+        }
         return p;
       };
       const exportProducts = async (products: Product[]) => {
@@ -1163,6 +1169,23 @@ else {
                 normalizePlatform(current.platform) === 'douyin',
             ),
       );
+      jdCollector = new JdCollector(
+        path.join(app.getPath('userData'), 'collection-cache'),
+        resource('templates', '京东商品资料模板.xlsx'),
+        decryptShopPassword,
+        (state) => {
+          if (window && !window.isDestroyed()) window.webContents.send('collection:changed', state);
+        },
+        (shop) =>
+          store
+            .all<Shop>('shops')
+            .some(
+              (current) =>
+                current.id === shop.id &&
+                current.updatedAt === shop.updatedAt &&
+                normalizePlatform(current.platform) === 'jd',
+            ),
+      );
       activeCollector = collector;
       const mcpCacheDir = path.join(app.getPath('userData'), 'collection-cache-mcp');
       mcpPddCollector = new ShopCollector(
@@ -1210,6 +1233,21 @@ else {
                 normalizePlatform(current.platform) === 'douyin',
             ),
       );
+      mcpJdCollector = new JdCollector(
+        mcpCacheDir,
+        resource('templates', '京东商品资料模板.xlsx'),
+        decryptShopPassword,
+        () => {},
+        (shop) =>
+          store
+            .all<Shop>('shops')
+            .some(
+              (current) =>
+                current.id === shop.id &&
+                current.updatedAt === shop.updatedAt &&
+                normalizePlatform(current.platform) === 'jd',
+            ),
+      );
       handler('collection:state', () => activeCollector.state);
       handler('collection:cancel', () => activeCollector.cancel());
       handler(
@@ -1229,7 +1267,9 @@ else {
               ? taobaoCollector
               : platform === 'douyin'
                 ? douyinCollector
-                : collector;
+                : platform === 'jd'
+                  ? jdCollector
+                  : collector;
           return activeCollector.list(shop);
         },
         true,
@@ -1281,6 +1321,8 @@ else {
           if (runner.isActive) throw Error('请等待当前商品任务结束，再采集店铺商品');
           if (activeCollector === douyinCollector)
             throw Error('抖店的店铺商品采集目前只支持导出 Excel，暂不支持存入商品库');
+          if (activeCollector === jdCollector)
+            throw Error('京东的店铺商品采集目前只支持导出 Excel，暂不支持存入商品库');
           if (
             activeCollector !== collector ||
             !input?.shopId ||
@@ -1544,9 +1586,11 @@ else {
                 ? `已核对抖店店铺「${douyinAnchor?.mallName || shop.name}」${douyinNote}`
                 : platformNow === 'taobao'
                   ? `已登录千牛并核对店铺「${shop.name}」`
-                  : shop.account.includes(':')
-                    ? `已登录并核对「${shop.name}」及子账号`
-                    : `已登录并核对「${shop.name}」；后台未提供可完整核对的登录账号`) +
+                  : platformNow === 'jd'
+                    ? `已登录京麦并核对店铺「${shop.name}」`
+                    : shop.account.includes(':')
+                      ? `已登录并核对「${shop.name}」及子账号`
+                      : `已登录并核对「${shop.name}」；后台未提供可完整核对的登录账号`) +
               (bound?.mallId ? `；已绑定后台店铺 ${bound.mallId}` : '');
           } catch (error) {
             result.status = error instanceof ShopLoginError ? error.loginStatus : 'failed';
@@ -1717,31 +1761,24 @@ else {
       handler('agent:test', (input: AgentConfigInput) => agent.test(input));
       handler('agent:probeModels', (input: AgentConfigInput) => agent.probeModels(input));
       handler('categoryRecipes:list', () => categoryRecipes.list());
-      handler(
-        'categoryRecipes:detail',
-        (input: { platform: 'pdd' | 'taobao' | 'douyin'; categoryKey: string }) => {
-          const r = categoryRecipes.get(input.platform, String(input.categoryKey || ''));
-          if (!r) return null;
-          return {
-            platform: r.platform,
-            categoryKey: r.categoryKey,
-            categoryPath: r.categoryPath,
-            status: r.status,
-            fieldAliases: r.fieldAliases,
-            optionAliases: r.optionAliases,
-            extractors: r.extractors,
-            safeDefaults: r.safeDefaults,
-            manualRequired: r.manualRequired,
-          };
-        },
-      );
+      handler('categoryRecipes:detail', (input: { platform: PlatformId; categoryKey: string }) => {
+        const r = categoryRecipes.get(input.platform, String(input.categoryKey || ''));
+        if (!r) return null;
+        return {
+          platform: r.platform,
+          categoryKey: r.categoryKey,
+          categoryPath: r.categoryPath,
+          status: r.status,
+          fieldAliases: r.fieldAliases,
+          optionAliases: r.optionAliases,
+          extractors: r.extractors,
+          safeDefaults: r.safeDefaults,
+          manualRequired: r.manualRequired,
+        };
+      });
       handler(
         'categoryRecipes:setStatus',
-        (input: {
-          platform: 'pdd' | 'taobao' | 'douyin';
-          categoryKey: string;
-          status: 'verified' | 'active';
-        }) => {
+        (input: { platform: PlatformId; categoryKey: string; status: 'verified' | 'active' }) => {
           const target = input.status === 'active' ? 'active' : 'verified';
           categoryRecipes.setStatus(input.platform, String(input.categoryKey || ''), target);
           return categoryRecipes.list();
@@ -1750,7 +1787,7 @@ else {
       );
       handler(
         'categoryRecipes:delete',
-        (input: { platform: 'pdd' | 'taobao' | 'douyin'; categoryKey: string }) => {
+        (input: { platform: PlatformId; categoryKey: string }) => {
           categoryRecipes.remove(input.platform, String(input.categoryKey || ''));
           return categoryRecipes.list();
         },
@@ -1758,7 +1795,7 @@ else {
       );
       handler(
         'categoryRecipes:export',
-        async (input: { platform: 'pdd' | 'taobao' | 'douyin'; categoryKey: string }) => {
+        async (input: { platform: PlatformId; categoryKey: string }) => {
           const json = categoryRecipes.exportJson(input.platform, String(input.categoryKey || ''));
           const safeName = `${input.platform}-${String(input.categoryKey || 'recipe').replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]+/g, '_')}.json`;
           const pick = await dialog.showSaveDialog({
@@ -2018,7 +2055,9 @@ else {
             ? '淘宝商品资料模板.xlsx'
             : profile.platform === 'douyin'
               ? '抖店商品资料模板.xlsx'
-              : '商品资料模板.xlsx';
+              : profile.platform === 'jd'
+                ? '京东商品资料模板.xlsx'
+                : '商品资料模板.xlsx';
         const baseTemplate = resource('templates', templateName);
         if (!fs.existsSync(baseTemplate)) throw new Error(`安装包缺少底板模板：${templateName}`);
         const leaf = (profile.categoryPath.split('>').at(-1) || '类目')
@@ -2219,6 +2258,7 @@ else {
             pdd: { blank: '商品资料模板.xlsx', example: '商品资料示例.xlsx' },
             taobao: { blank: '淘宝商品资料模板.xlsx', example: '淘宝商品资料示例.xlsx' },
             douyin: { blank: '抖店商品资料模板.xlsx', example: '抖店商品资料示例.xlsx' },
+            jd: { blank: '京东商品资料模板.xlsx', example: '京东商品资料示例.xlsx' },
           };
           const name = (names[platform] || names.pdd)[kind];
           const label = platformMeta(platform).label;
@@ -2449,7 +2489,8 @@ else {
               templateFormat:
                 input.templateFormat === 'v2' ||
                 input.templateFormat === 'taobao-v1' ||
-                input.templateFormat === 'douyin-v1'
+                input.templateFormat === 'douyin-v1' ||
+                input.templateFormat === 'jd-v1'
                   ? input.templateFormat
                   : prev?.templateFormat || 'v2',
               source: prev?.source || 'manual',
@@ -2513,7 +2554,9 @@ else {
                 ? mcpTaobaoCollector
                 : platform === 'douyin'
                   ? mcpDouyinCollector
-                  : mcpPddCollector;
+                  : platform === 'jd'
+                    ? mcpJdCollector
+                    : mcpPddCollector;
             if (
               !refresh &&
               targetCollector.state.shopId === shop.id &&
@@ -2551,6 +2594,10 @@ else {
                 product = res.product;
                 warnings = res.warnings;
                 sourceAssetDir = res.assetsDir;
+              } else if (platform === 'jd') {
+                const res = await mcpJdCollector.readDetail(shop, goodsId, tempDir);
+                product = res.product;
+                warnings = res.warnings;
               } else {
                 const res = await mcpPddCollector.readDetail(shop, goodsId, tempDir);
                 product = res.product;

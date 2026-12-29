@@ -8,6 +8,12 @@ export const isTaobaoProduct = (p: Product) => p.templateFormat === TAOBAO_TEMPL
 export const DOUYIN_TEMPLATE_FORMAT = '抖店运营模板 v3';
 export const isDouyinProduct = (p: Product) =>
   p.templateFormat === DOUYIN_TEMPLATE_FORMAT || p.source?.startsWith('抖店采集：');
+/** 京东模板的 templateFormat 标记；导入器、校验与导出都按它分支。 */
+export const JD_TEMPLATE_FORMAT = '京东运营模板 v1';
+export const isJdProduct = (p: Product) =>
+  p.templateFormat === JD_TEMPLATE_FORMAT ||
+  p.templateFormat === 'jd-v1' ||
+  p.source?.startsWith('京东采集：');
 
 export const DOUYIN_SALE_FIELDS = {
   发货模式: 'presell_type',
@@ -86,22 +92,30 @@ export function imageUploadSizeLimit(
 /**
  * 商品资料里的「运费模板」是否必填。
  * 天猫发品表单没有独立的运费模板字段（运费只能在勾选「邮寄」后选承担方），
- * 所以只有拼多多需要它 —— 淘宝任务不该因为这一栏留空就被拦下。
+ * 京东（京麦）在未指定时沿用店铺默认运费模板或包邮设置；因此不强制拦下淘宝与京东任务。
  */
-export const requiresFreightTemplate = (platform: PlatformId) => platform !== 'taobao';
+export const requiresFreightTemplate = (platform: PlatformId) =>
+  platform !== 'taobao' && platform !== 'jd';
 export const isStructuredProduct = (p: Product) =>
-  ['运营模板 v2', '运营模板 v3', TAOBAO_TEMPLATE_FORMAT, DOUYIN_TEMPLATE_FORMAT].includes(
-    p.templateFormat,
-  );
+  [
+    '运营模板 v2',
+    '运营模板 v3',
+    TAOBAO_TEMPLATE_FORMAT,
+    DOUYIN_TEMPLATE_FORMAT,
+    JD_TEMPLATE_FORMAT,
+  ].includes(p.templateFormat);
 // Missing previews are a prompt, not a universal platform requirement. The
 // selected shop's current category decides whether execution needs an image.
 /**
  * 规格图算不算「待补」。
- * 拼多多表单里有规格图单元格，缺图值得提醒；抖店后台上架的规格只由规格值决定，
- * 没有规格图这一栏，淘宝也没有，所以这两个平台不再把缺图当成待办。
+ * 拼多多表单里有规格图单元格，缺图值得提醒；抖店、淘宝、京东后台不强制每行都配规格图，
+ * 所以这三个平台不再把缺图当成待办。
  */
 export const missingSkuImages = (p: Product, platform?: PlatformId): number[] =>
-  platform === 'douyin' || (!platform && isDouyinProduct(p)) || isTaobaoProduct(p)
+  platform === 'douyin' ||
+  platform === 'jd' ||
+  (!platform && (isDouyinProduct(p) || isJdProduct(p))) ||
+  isTaobaoProduct(p)
     ? []
     : p.skus.flatMap((sku, index) =>
         sku.options?.some((option) => option.name.trim() || option.value.trim()) &&
@@ -186,13 +200,14 @@ export function problems(p: Product, platform?: PlatformId): string[] {
   const out: string[] = [];
   const taobao = isTaobaoProduct(p);
   const douyin = platform === 'douyin' || (platform === undefined && isDouyinProduct(p));
+  const jd = platform === 'jd' || (platform === undefined && isJdProduct(p));
+  const singlePriceOnly = taobao || jd;
   for (const [key, label] of [
     ['code', '商品编码'],
     ['title', '商品标题'],
     ['category', '商品类目'],
-    // 「参考价」与「发货承诺」都是拼多多口径：天猫发品表单里没有这两个字段
-    // （天猫只有一个「发货时间」，由商品资料的 taobao.deliveryTime 表达），抖店由 schema 驱动。
-    ...(taobao || douyin
+    // 「参考价」与「发货承诺」都是拼多多口径：天猫/抖店/京东不强制要求这两项。
+    ...(taobao || douyin || jd
       ? []
       : ([
           ['reference', '参考价'],
@@ -238,9 +253,9 @@ export function problems(p: Product, platform?: PlatformId): string[] {
       )
         out.push('每行的区分方式和顺序要一致，如第一组都填颜色，第二组都填尺寸');
     }
-    // 天猫只有一个「一口价」（存在 single）；拼多多是拼单价 + 单买价两列。
-    for (const [key, label] of taobao
-      ? ([['single', '一口价']] as const)
+    // 天猫只有一个「一口价」、京东只有一个「京东价」（均存在 single）；拼多多是拼单价 + 单买价两列。
+    for (const [key, label] of singlePriceOnly
+      ? ([['single', jd ? '京东价' : '一口价']] as const)
       : ([
           ['group', '拼单价'],
           ['single', '单买价'],
@@ -253,7 +268,8 @@ export function problems(p: Product, platform?: PlatformId): string[] {
             : `${row} ${label}须为正金额，最多两位小数`,
         );
       }
-    if (!taobao && Number(s.group) > Number(s.single)) out.push(`${row} 拼单价不能高于单买价`);
+    if (!singlePriceOnly && Number(s.group) > Number(s.single))
+      out.push(`${row} 拼单价不能高于单买价`);
     if (!/^\d+$/.test(s.stock.trim()) || Number(s.stock) > 99999999)
       out.push(`${row} 库存须为非负整数`);
   });
@@ -290,19 +306,19 @@ export function problems(p: Product, platform?: PlatformId): string[] {
     attributes.add(a.name.trim());
   }
   if (
-    !taobao &&
+    !singlePriceOnly &&
     p.reference.trim() &&
     (!/^\d+(\.\d{1,2})?$/.test(p.reference) ||
       Number(p.reference) <= Math.max(...p.skus.map((s) => Number(s.single))))
   )
     out.push('参考价须高于单买价');
   if (
-    !taobao &&
+    !singlePriceOnly &&
     p.discount.trim() &&
     (!Number.isFinite(Number(p.discount)) || Number(p.discount) < 5 || Number(p.discount) > 9.9)
   )
     out.push('满 2 件折扣须为 5.0 至 9.9 折');
-  // 图片位上限按平台走：天猫 1:1主图最多 5 张、详情图最多 20 张。
+  // 图片位上限按平台走：天猫 1:1主图最多 5 张、详情图最多 20 张；京东 1:1主图最多 10 张、详情图最多 50 张。
   for (const [key, label, max] of taobao
     ? ([
         ['main', '主图', 5],
@@ -311,10 +327,16 @@ export function problems(p: Product, platform?: PlatformId): string[] {
         ['whiteBg', '白底图', 1],
         ['usp', '卖点图', 1],
       ] as const)
-    : ([
-        ['main', '主图', 10],
-        ['detail', '详情图', 50],
-      ] as const)) {
+    : jd
+      ? ([
+          ['main', '主图', 10],
+          ['detail', '详情图', 50],
+          ['whiteBg', '白底图', 1],
+        ] as const)
+      : ([
+          ['main', '主图', 10],
+          ['detail', '详情图', 50],
+        ] as const)) {
     const names = p[key] || [];
     if (key === 'main' && !names.length) out.push('请补充主图');
     if (names.length > max) out.push(`${label}最多 ${max} 张`);
@@ -326,7 +348,7 @@ export function problems(p: Product, platform?: PlatformId): string[] {
       }
       const a = Object.hasOwn(p.images, name) ? p.images[name] : undefined;
       if (!a) out.push(`${label}未匹配：${name}`);
-      else out.push(...imageProblems({ ...a, name }, key, taobao));
+      else out.push(...imageProblems({ ...a, name }, key, singlePriceOnly));
     }
   }
   for (const [i, s] of p.skus.entries())
@@ -335,7 +357,7 @@ export function problems(p: Product, platform?: PlatformId): string[] {
       else if (!Object.hasOwn(p.images, s.image)) out.push(`规格图未匹配：${s.image}`);
       else {
         const a = p.images[s.image];
-        out.push(...imageProblems({ ...a, name: s.image }, 'sku', taobao));
+        out.push(...imageProblems({ ...a, name: s.image }, 'sku', singlePriceOnly));
       }
     }
   // 淘宝发品专有设置：这几项在天猫后台都是必填或半必填，模板里就要拦住。
@@ -354,10 +376,22 @@ export function problems(p: Product, platform?: PlatformId): string[] {
     if (!/^[01](\.5)?$/.test(t.auctionPoint.trim()) || Number(t.auctionPoint) > 1.5)
       out.push('返点比例须为 0.5% 至 1.5%，且是 0.5 的整数倍');
   }
+  // 京东发品专有设置校验
+  if (p.jd) {
+    const j = p.jd;
+    if (j.deliveryTime && !['24小时', '48小时', '72小时'].includes(j.deliveryTime))
+      out.push('京东发货时效请选择 24小时、48小时或 72小时');
+    if (j.shelfTime && !['保存草稿', '放入待售', '立即上架'].includes(j.shelfTime))
+      out.push('京东上架方式请选择保存草稿、放入待售或立即上架');
+    if (j.weight?.trim() && (!/^\d+(\.\d{1,3})?$/.test(j.weight.trim()) || Number(j.weight) <= 0))
+      out.push('京东商品毛重（kg）须为正数，最多三位小数');
+  }
   return [...new Set(out)];
 }
 export function lowestPrice(p: Product): string {
-  const prices = p.skus.map((s) => Number(s.group)).filter((n) => Number.isFinite(n) && n > 0);
+  const prices = p.skus
+    .map((s) => Number(s.group || s.single))
+    .filter((n) => Number.isFinite(n) && n > 0);
   return prices.length ? `¥${Math.min(...prices).toFixed(2)}` : '价格待补充';
 }
 // Keep the image lists authoritative. A filename collision must never replace another image.
@@ -365,7 +399,9 @@ export function applyImages(p: Product, assets: Asset[], target: ImageTarget): P
   const replacing = target.kind === 'sku' || target.index !== undefined;
   if (replacing && assets.length !== 1) throw Error('替换图片或添加规格图时，请只选择一张图片');
   if (!assets.length) return p;
-  const failures = assets.flatMap((a) => imageProblems(a, target.kind, isTaobaoProduct(p)));
+  const failures = assets.flatMap((a) =>
+    imageProblems(a, target.kind, isTaobaoProduct(p) || isJdProduct(p)),
+  );
   if (failures.length)
     throw Object.assign(
       new Error(

@@ -89,7 +89,7 @@ export async function fitGeneratedImageToAsset(
 ): Promise<Asset> {
   const processor = deps.processor ?? createElectronNativeImageProcessor();
   const isMainLike = input.slotGroup === 'main';
-  const isTaobao = input.platform === 'taobao';
+  const isTaobao = input.platform === 'taobao' || input.platform === 'jd';
 
   // 先检查原图是否已经天然合规
   let candidate = input.rawBytes;

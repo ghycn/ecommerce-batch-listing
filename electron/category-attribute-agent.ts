@@ -118,7 +118,7 @@ export type CategoryModelRunner = {
   ): Promise<ModelReply>;
 };
 
-const VALID_PLATFORMS = new Set<PlatformId>(['pdd', 'taobao', 'douyin']);
+const VALID_PLATFORMS = new Set<PlatformId>(['pdd', 'taobao', 'douyin', 'jd']);
 const MAX_RECIPE_IMPORT_BYTES = 512 * 1024;
 const MAX_SAFE_VALUE_LEN = 80;
 
@@ -669,7 +669,7 @@ export class CategoryRecipeStore {
   }
 
   list(): CategoryRecipeSummary[] {
-    const platforms: PlatformId[] = ['pdd', 'taobao', 'douyin'];
+    const platforms: PlatformId[] = ['pdd', 'taobao', 'douyin', 'jd'];
     const out: CategoryRecipeSummary[] = [];
     for (const platform of platforms) {
       const dir = path.join(this.rootDir, platform);
@@ -729,8 +729,8 @@ export class CategoryRecipeStore {
     }
     const r = parsed as Record<string, unknown>;
     const platform = r.platform;
-    if (platform !== 'pdd' && platform !== 'taobao' && platform !== 'douyin') {
-      throw new Error('类目规则缺少有效的平台标识（pdd / taobao / douyin）');
+    if (platform !== 'pdd' && platform !== 'taobao' && platform !== 'douyin' && platform !== 'jd') {
+      throw new Error('类目规则缺少有效的平台标识（pdd / taobao / douyin / jd）');
     }
     const categoryKey = text(r.categoryKey);
     if (!categoryKey) throw new Error('类目规则缺少 categoryKey');

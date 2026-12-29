@@ -51,8 +51,10 @@ import { Settings } from './Settings';
 import { EnvCheckDialog } from './EnvCheck';
 import {
   DOUYIN_TEMPLATE_FORMAT,
+  JD_TEMPLATE_FORMAT,
   TAOBAO_TEMPLATE_FORMAT,
   isDouyinProduct,
+  isJdProduct,
   isTaobaoProduct,
   lowestPrice,
   missingSkuImages,
@@ -423,6 +425,7 @@ export default function App() {
         pdd: '运营模板 v3',
         taobao: TAOBAO_TEMPLATE_FORMAT,
         douyin: DOUYIN_TEMPLATE_FORMAT,
+        jd: JD_TEMPLATE_FORMAT,
       };
       const boundShop =
         data.shops.find((s) => s.id === product.shopId) ||
@@ -431,6 +434,9 @@ export default function App() {
       const updated: Product = {
         ...structuredClone(product),
         templateFormat: formatMap[nextPlatform],
+        ...(nextPlatform === 'jd' && !product.jd
+          ? { jd: { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '放入待售' } }
+          : {}),
         ...(mismatchedShop ? { shopId: undefined, expectedShop: '' } : {}),
       };
       await window.desktop.saveProducts([updated]);
@@ -1092,7 +1098,9 @@ export default function App() {
                                 ? 'douyin'
                                 : isTaobaoProduct(p)
                                   ? 'taobao'
-                                  : 'pdd';
+                                  : isJdProduct(p)
+                                    ? 'jd'
+                                    : 'pdd';
                             const issues = problems(p, target);
                             const missingImages = missingSkuImages(p, target).length;
                             const platform = platformMeta(target);

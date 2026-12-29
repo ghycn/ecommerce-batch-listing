@@ -37,7 +37,7 @@ import {
   type CustomAiSuitePreset,
 } from './ai-image-prompt-presets';
 import { AI_PROMPT_PRESET_PREVIEW_URLS } from './ai-image-preset-previews';
-import { isDouyinProduct, isTaobaoProduct } from './domain';
+import { isDouyinProduct, isJdProduct, isTaobaoProduct } from './domain';
 import type {
   AiImageCommitResult,
   AiImageSlotGroup,
@@ -231,7 +231,9 @@ export function AiImageStudio({ products, onCommitted, onNotice }: Props) {
       ? 'douyin'
       : isTaobaoProduct(prod)
         ? 'taobao'
-        : 'pdd';
+        : isJdProduct(prod)
+          ? 'jd'
+          : 'pdd';
     setSelectedPlatforms((prev) =>
       prev.includes(inferredPlatform) ? prev : [...prev, inferredPlatform],
     );

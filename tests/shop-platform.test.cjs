@@ -71,6 +71,19 @@ test('旧淘宝店铺可读；改名后平台与账号密码不被重置', async
   assert.equal(store.secret(saved.id), 'isolated-saved-secret', '空密码不改已有凭据');
 });
 
+test('京东已开放：可以新增京东店铺，平台字段原样保存', async (t) => {
+  const { store, service } = await fixture(t);
+  await service.save({
+    name: '示例京东旗舰店',
+    account: 'jd_demo_seller',
+    password: 'isolated-password',
+    platform: 'jd',
+  });
+  const shops = store.all('shops');
+  assert.equal(shops.length, 1);
+  assert.equal(shops[0].platform, 'jd');
+});
+
 test('非法平台字段被拒绝，账号重复仍然阻止保存', async (t) => {
   const { service } = await fixture(t);
   await assert.rejects(
@@ -79,7 +92,7 @@ test('非法平台字段被拒绝，账号重复仍然阻止保存', async (t) =
         name: '店铺',
         account: 'account-a',
         password: 'isolated-password',
-        platform: 'jd',
+        platform: 'kuaishou',
       }),
     /店铺平台不正确/,
   );

@@ -6,6 +6,7 @@ import { organizeFolderImages } from './folder-asset-organizer';
 import type { DistillVisionBackend } from './ai-image-style-distill';
 import {
   DOUYIN_TEMPLATE_FORMAT,
+  JD_TEMPLATE_FORMAT,
   newProduct,
   problems,
   TAOBAO_TEMPLATE_FORMAT,
@@ -278,7 +279,11 @@ const COPILOT_TOOLS = [
         type: 'object',
         properties: {
           taskId: { type: 'string', description: '可选，关联失败任务 ID' },
-          platform: { type: 'string', enum: ['pdd', 'taobao', 'douyin'], description: '平台标识' },
+          platform: {
+            type: 'string',
+            enum: ['pdd', 'taobao', 'douyin', 'jd'],
+            description: '平台标识',
+          },
           categoryPath: { type: 'string', description: '类目名称或路径' },
         },
         additionalProperties: false,
@@ -645,7 +650,12 @@ export class CopilotService {
             ? TAOBAO_TEMPLATE_FORMAT
             : platform === 'douyin'
               ? DOUYIN_TEMPLATE_FORMAT
-              : '运营模板 v3';
+              : platform === 'jd'
+                ? JD_TEMPLATE_FORMAT
+                : '运营模板 v3';
+        if (platform === 'jd') {
+          draft.jd = { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '放入待售' };
+        }
         draft.code = `AI-${Date.now().toString(36).toUpperCase().slice(-6)}`;
         draft.title = title;
         draft.category = profile?.categoryPath || rawCategory;
@@ -837,7 +847,12 @@ export class CopilotService {
           ? TAOBAO_TEMPLATE_FORMAT
           : platform === 'douyin'
             ? DOUYIN_TEMPLATE_FORMAT
-            : '运营模板 v3';
+            : platform === 'jd'
+              ? JD_TEMPLATE_FORMAT
+              : '运营模板 v3';
+      if (platform === 'jd') {
+        draft.jd = { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '放入待售' };
+      }
       const fallbackCode = `AI-${Date.now().toString(36).toUpperCase().slice(-6)}`;
       draft.code = String(args.code || '').trim() || fallbackCode;
       const existingCodes = new Set(products.map((p) => p.code));

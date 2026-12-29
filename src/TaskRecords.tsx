@@ -2,7 +2,7 @@ import { useDeferredValue, useState } from 'react';
 import { ClipboardList, ExternalLink, Image, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type { Task, Workspace } from './types';
 import { normalizePlatform, platformMeta, type PlatformId } from './platforms';
-import { isDouyinProduct, isTaobaoProduct } from './domain';
+import { isDouyinProduct, isJdProduct, isTaobaoProduct } from './domain';
 import { taskIsActive, taskIsHistory, taskStatusLabel } from './task-progress';
 
 type RecordFilter = 'all' | 'succeeded' | 'attention' | 'cleared';
@@ -20,6 +20,7 @@ function taskPlatform(task: Task, shops: Workspace['shops']): PlatformId {
   if (task.productSnapshot) {
     if (isDouyinProduct(task.productSnapshot)) return 'douyin';
     if (isTaobaoProduct(task.productSnapshot)) return 'taobao';
+    if (isJdProduct(task.productSnapshot)) return 'jd';
   }
   return 'pdd';
 }

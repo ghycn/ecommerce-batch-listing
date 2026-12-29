@@ -4,7 +4,7 @@
  * 这里只放平台级的公开信息（名称、入口、输入提示、支持范围），
  * 具体页面选择器只留在 `electron/platforms/` 下，不进入 React。
  */
-export const PLATFORM_IDS = ['pdd', 'taobao', 'douyin'] as const;
+export const PLATFORM_IDS = ['pdd', 'taobao', 'douyin', 'jd'] as const;
 export type PlatformId = (typeof PLATFORM_IDS)[number];
 
 export type PlatformDefinition = {
@@ -83,6 +83,22 @@ export const PLATFORMS: Record<PlatformId, PlatformDefinition> = {
       '在已连接浏览器打开抖店后台，使用「手机号+短信验证码」或邮箱登录；验证码、滑块和人脸由运营在浏览器中完成，登录后核对店铺名称。',
     // 抖店已接入草稿流程，但任务创建会强制要求店铺已绑定 getSchema.context.shop_id。
     // 未绑定、读到别的店铺编号或类目未验收时，主进程会拒绝执行。
+    draftPublishing: true,
+    draftPendingMessage: '',
+  },
+  jd: {
+    id: 'jd',
+    enabled: true,
+    label: '京东',
+    portal: 'https://shop.jd.com/',
+    accountExample: '例如：京东主账号、子账号或手机号',
+    accountHint:
+      '填写京麦商家后台登录用的京东用户名、子账号或手机号；店铺名称请填写与京麦后台右上角一致的店铺名称。',
+    allowsSubAccount: true,
+    derivesNameFromAccount: false,
+    namePlaceholder: '填写与京麦后台一致的店铺名称',
+    loginHint:
+      '在已连接浏览器打开京麦商家后台登录页，可用扫码、密码或短信登录；验证码和滑块由运营在浏览器中完成，脚本只负责填表和核对登录结果。',
     draftPublishing: true,
     draftPendingMessage: '',
   },

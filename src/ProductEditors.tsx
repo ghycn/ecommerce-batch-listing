@@ -1,7 +1,13 @@
 import { useId, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, ImagePlus, Trash2 } from 'lucide-react';
 import type { Asset, ImageTarget, Product, Sku } from './types';
-import { imageSizeText, isTaobaoProduct, missingSkuImages, withSkuOptions } from './domain';
+import {
+  imageSizeText,
+  isJdProduct,
+  isTaobaoProduct,
+  missingSkuImages,
+  withSkuOptions,
+} from './domain';
 import type { PlatformId } from './platforms';
 import { RIM_OPTIONS } from './pdd-rim';
 
@@ -25,8 +31,10 @@ export function SkuEditor({
   const helpId = useId();
   const missingImages = missingSkuImages(product, platform);
   const taobao = isTaobaoProduct(product);
+  const jd = platform === 'jd' || (!platform && isJdProduct(product));
+  const singlePriceOnly = taobao || jd;
   /** 到店安装开启后，后台的「价格及库存」表会多一列必填的轮辋直径，这里跟着露出来。 */
-  const showRim = !taobao && Boolean(product.install);
+  const showRim = !singlePriceOnly && Boolean(product.install);
   /** 后台「*库存」必填，0 在编辑页里就是空输入框，这里给出一次性填 1 的入口。 */
   const zeroStock = product.skus.filter((sku) => sku.stock === '' || sku.stock === '0');
   const names = [0, 1].map((i) => product.skus[0]?.options?.[i]?.name || '');
@@ -61,8 +69,8 @@ export function SkuEditor({
     [0, 1].some((i) => (sku.options?.[i]?.name || '') !== names[i]),
   );
   const prices: { key: 'group' | 'single' | 'stock'; label: string }[] = [
-    ...(taobao
-      ? [{ key: 'single' as const, label: '一口价（元）' }]
+    ...(singlePriceOnly
+      ? [{ key: 'single' as const, label: jd ? '京东价（元）' : '一口价（元）' }]
       : [
           { key: 'group' as const, label: '拼单价（元）' },
           { key: 'single' as const, label: '单买价（元）' },
@@ -108,7 +116,7 @@ export function SkuEditor({
           各组合的规格名称不一致，请先核对；修改上方名称会统一所有组合的名称，并保留每行选项。
         </p>
       ) : null}
-      {missingImages.length && platform !== 'douyin' ? (
+      {missingImages.length && platform !== 'douyin' && platform !== 'jd' ? (
         <p className="sku-image-warning" role="status">
           {missingImages.length} 个组合未添加规格图，请在对应行添加；是否必填按后台类目要求。
         </p>
