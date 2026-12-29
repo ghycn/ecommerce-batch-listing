@@ -23,11 +23,11 @@ const { JD_LOGIN_URL, JD_WORKBENCH } = require('../dist-electron/electron/platfo
 
 test('京东发品 URL 校验仅接受京麦官方域名并拒绝第三方地址', () => {
   assert.equal(
-    normalizeJdPublishUrl('https://shop.jd.com/jdm/ware/publish/category'),
+    normalizeJdPublishUrl('https://wares-jdm.jd.com/ware/categorySelectNew?source=1'),
     JD_PUBLISH_ENTRY,
   );
   assert.equal(
-    normalizeJdPublishUrl('//ware.shop.jd.com/ware/publish/category'),
+    normalizeJdPublishUrl('//ware-jdm.jd.com/productlaunch/productIndex?source=1'),
     JD_WARE_PUBLISH_ENTRY,
   );
   assert.equal(normalizeJdPublishUrl('https://evil.example.com/publish'), '');
@@ -214,4 +214,56 @@ test('发品默认设置、属性合并、类目拆分与保存方式映射', ()
   });
   assert.equal(attrs.length, 4);
   assert.equal(attrs[0].name, '风格');
+});
+
+test('普通发品保留类目名称里的斜线，保存方式只允许明确的安全按钮', () => {
+  assert.deepEqual(jdCategorySegments('玩具乐器 > 乐器 > 巴松/大管'), [
+    '玩具乐器',
+    '乐器',
+    '巴松/大管',
+  ]);
+  assert.deepEqual(jdCategorySegments('家居/收纳'), ['家居', '收纳']);
+  assert.equal(normalizeJdPublishUrl('http://wares-jdm.jd.com/ware/categorySelectNew'), '');
+  assert.equal(normalizeJdPublishUrl('https://passport.shop.jd.com/login'), '');
+  const wait = resolveJdSaveActionLabel('放入待售').buttonPatterns;
+  assert.ok(wait.includes('提交暂不上架'));
+  for (const name of ['保存草稿', '仅保存', '保存', '提交', '提交并上架'])
+    assert.ok(!wait.includes(name));
+  assert.deepEqual(resolveJdSaveActionLabel('立即上架').buttonPatterns, []);
+  assert.throws(() => buildJdSkuPlan({ code: 'x', skus: [{ single: '25', stock: '-1' }] }), /库存/);
+});
+
+test('京麦提交前定位失败可以修复重试，点击后断线保留提交记录', async () => {
+  const { JdPublish } = require('../dist-electron/electron/platforms/jd-publish.js');
+  const task = {};
+  let clicks = 0;
+  let ready = false;
+  const publisher = new JdPublish({
+    bridge: {
+      eval: async (code) => {
+        if (!ready) return { error: '未找到保存草稿' };
+        if (code.includes(',true,')) {
+          assert.ok(task.saveAttemptedAt);
+          clicks++;
+          throw Error('已断线');
+        }
+        return { label: '保存草稿' };
+      },
+    },
+    guard() {},
+    patch(values) {
+      Object.assign(task, values);
+    },
+  });
+  const product = { title: '测试', code: 'TEST', jd: { shelfTime: '保存草稿' } };
+  await assert.rejects(publisher.submitDraft(task, product), /未找到保存草稿/);
+  assert.equal(task.saveAttemptedAt, undefined);
+  ready = true;
+  await assert.rejects(publisher.submitDraft(task, product), /已断线/);
+  await assert.rejects(publisher.submitDraft(task, product), /禁止重复/);
+  assert.equal(clicks, 1);
+  await assert.rejects(
+    publisher.run({ productSnapshot: { jd: { shelfTime: '立即上架' } } }, {}),
+    /只支持/,
+  );
 });

@@ -1064,7 +1064,12 @@ export function Recognition({
                             }));
                           }}
                         >
-                          {['放入待售', '保存草稿', '立即上架'].map((v) => (
+                          {p.jd?.shelfTime === '立即上架' && (
+                            <option disabled value="立即上架">
+                              立即上架（请改选）
+                            </option>
+                          )}
+                          {['放入待售', '保存草稿'].map((v) => (
                             <option key={v}>{v}</option>
                           ))}
                         </select>

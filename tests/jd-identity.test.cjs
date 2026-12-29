@@ -130,3 +130,20 @@ test('仅在确认是另一家店时才允许自动退出切店', () => {
   assert.equal(jdDifferentShop([], shop, ['另一家京东店']), true, '确认为别家店允许退出');
   assert.match(jdIdentityProblem([], shop, ['demojdstore']), /仅大小写不同/);
 });
+
+test('京麦首页从顶部店名独立取值，普通京东域名不能当成工作台', () => {
+  const node = {
+    innerText: '演示旗舰店',
+    textContent: '演示旗舰店',
+    getClientRects: () => [{}],
+    getAttribute: () => null,
+    querySelectorAll: () => [],
+  };
+  const state = runState('shop.jd.com', '/jdm/home', {
+    elements: { '.shop-menu-accountV1__right-account-top-name': node },
+  });
+  assert.deepEqual([...state.shopNames], ['演示旗舰店']);
+  assert.equal(runState('www.jd.com', '/', {}).trusted, false);
+  assert.equal(runState('passport.shop.jd.com', '/login/index.action/jdm', {}).loginPage, true);
+  assert.equal(runState('wares-jdm.jd.com', '/popPublish/', {}).leftLogin, true);
+});

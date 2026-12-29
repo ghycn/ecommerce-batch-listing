@@ -14,6 +14,19 @@ import type { Shop, ShopLoginEvent } from '../../src/types';
 /** 京麦商家工作台入口；未登录时京东会重定向到 passport.jd.com 登录页。 */
 export const JD_WORKBENCH = 'https://shop.jd.com/';
 
+export const JD_TRUSTED_ORIGINS = [
+  JD_WORKBENCH,
+  'https://passport.shop.jd.com',
+  'https://passport.jd.com',
+  'https://ware-jdm.jd.com',
+  'https://wares-jdm.jd.com',
+  'https://ware.shop.jd.com',
+  'https://item.shop.jd.com',
+  'https://vender.shop.jd.com',
+  'https://vc.jd.com',
+  'https://ssa.jd.com',
+];
+
 /** 京东统一退出入口。切换店铺时先走这里清理服务端会话与 Cookie。 */
 export const JD_LOGOUT_URL =
   'https://passport.jd.com/uc/login?ltype=logout&ReturnUrl=' + encodeURIComponent(JD_WORKBENCH);
@@ -59,6 +72,9 @@ export const JD_SUBMIT_LOGIN = `(() => {
   buttons[0].click();
   return true;
 })()`;
+
+// 工作台骨架先于顶部的店名渲染，菜单文案不能当作登录完成的证据。
+const identityReady = (state: JdLoginState) => state.leftLogin && state.shopNames.length > 0;
 
 export class JdLogin {
   private lastState?: JdLoginState;
@@ -195,7 +211,10 @@ export class JdLogin {
       result = await this.poll(
         (state) =>
           state.trusted &&
-          (state.leftLogin || state.rejected || state.challenge || (state.loginPage && state.form)),
+          (identityReady(state) ||
+            state.rejected ||
+            state.challenge ||
+            (state.loginPage && state.form)),
         '登录结果尚未确认，请查看已连接的浏览器后核对登录状态',
         20000,
       );
@@ -229,7 +248,7 @@ export class JdLogin {
   private async waitForManualLogin(shop: Shop, timeout: number): Promise<JdLoginState> {
     try {
       await this.poll(
-        (state) => state.trusted && (state.leftLogin || state.rejected || state.challenge),
+        (state) => state.trusted && (identityReady(state) || state.rejected || state.challenge),
         '等待登录完成超时',
         timeout,
       );
@@ -279,7 +298,13 @@ export class JdLogin {
     try {
       initial = await this.step('打开京麦工作台', async () => {
         await this.bridge.navigate(JD_WORKBENCH);
-        return this.poll((state) => state.trusted, '京麦工作台未加载，请检查已连接的浏览器', 20000);
+        return this.poll(
+          (state) =>
+            state.trusted &&
+            (identityReady(state) || state.loginPage || state.challenge || state.rejected),
+          '京麦工作台或店铺名称未加载，请检查已连接的浏览器',
+          20000,
+        );
       });
     } catch (error) {
       if (error instanceof ExecutionError && error.code === 'page_timeout')
@@ -308,7 +333,8 @@ export class JdLogin {
       const waitLoginReady = (timeout: number) =>
         this.poll(
           (state) =>
-            state.trusted && (state.loginPage || state.form || state.challenge || state.leftLogin),
+            state.trusted &&
+            (state.loginPage || state.form || state.challenge || identityReady(state)),
           '京麦登录页未加载，请检查已连接的浏览器',
           timeout,
         );

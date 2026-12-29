@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseWorkbook } = require('../dist-electron/electron/importer.js');
+const { parseWorkbook, saveImageBytes } = require('../dist-electron/electron/importer.js');
 const {
   exportProductWorkbook,
   productWorkbookTemplate,
@@ -74,4 +74,26 @@ test('京东空白模板可解析，京东不强制运费模板与参考价', as
   assert.equal(blank.code, '');
   assert.equal(requiresFreightTemplate('jd'), false);
   assert.equal(requiresFreightTemplate('pdd'), true);
+});
+
+test('京东模板可导出和读回全部 50 个详情图位置', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'goods-jd-50-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const [p] = await parseWorkbook(EXAMPLE, dir);
+  // 导入器会对相同文件去重，给每个测试样本加一个不同的尾部标记。
+  const image = fs.readFileSync(path.join(dir, p.images[p.detail[0]].id));
+  p.detail = await Promise.all(
+    Array.from({ length: 50 }, async (_, i) => {
+      const name = 'detail-' + i + '.png';
+      p.images[name] = await saveImageBytes(Buffer.concat([image, Buffer.from([i])]), name, dir);
+      return name;
+    }),
+  );
+  const out = path.join(dir, 'detail.xlsx');
+  fs.writeFileSync(out, await exportProductWorkbook(p, BLANK, dir));
+  const [back] = await parseWorkbook(out, dir);
+  assert.deepEqual(
+    back.detail.map((k) => back.images[k].id),
+    p.detail.map((k) => p.images[k].id),
+  );
 });

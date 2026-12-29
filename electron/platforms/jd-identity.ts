@@ -98,6 +98,9 @@ export const JD_LOGIN_STATE = `(() => {
   const HOST = location.hostname;
   const KNOWN = [
     'shop.jd.com',
+    'ware-jdm.jd.com',
+    'wares-jdm.jd.com',
+    'passport.shop.jd.com',
     'passport.jd.com',
     'ware.shop.jd.com',
     'item.shop.jd.com',
@@ -106,11 +109,11 @@ export const JD_LOGIN_STATE = `(() => {
     'ssa.jd.com',
     'm.shop.jd.com',
   ];
-  const trusted = KNOWN.includes(HOST) || /\\.shop\\.jd\\.com$/.test(HOST) || /\\.jd\\.com$/.test(HOST);
+  const trusted = KNOWN.includes(HOST) || /\\.shop\\.jd\\.com$/.test(HOST);
   const loginHost = /(^|\\.)(passport|ssa|safe)\\.jd\\.com$/.test(HOST) || /\\/login/i.test(location.pathname);
   const workbenchHost =
     !loginHost &&
-    (/(^|\\.)shop\\.jd\\.com$/.test(HOST) || /(^|\\.)vc\\.jd\\.com$/.test(HOST));
+    (HOST === 'wares-jdm.jd.com' || HOST === 'ware-jdm.jd.com' || /(^|\\.)shop\\.jd\\.com$/.test(HOST) || /(^|\\.)vc\\.jd\\.com$/.test(HOST));
   if (!trusted) {
     return {
       trusted: false,
@@ -168,6 +171,7 @@ export const JD_LOGIN_STATE = `(() => {
     names.push(text);
   };
   const roots = [
+    '.shop-menu-accountV1__right-account-top-name',
     'header',
     '[role=banner]',
     '.jdm-header',
@@ -188,7 +192,7 @@ export const JD_LOGIN_STATE = `(() => {
       if (!visible(root)) continue;
       push(root.getAttribute('title'));
       for (const node of root.querySelectorAll('*')) {
-        if (node.children.length) continue;
+        if (node.children.length || !visible(node)) continue;
         push(node.getAttribute('title'));
         push(node.textContent);
       }
@@ -204,7 +208,7 @@ export const JD_LOGIN_STATE = `(() => {
     shopNames.push(text);
   };
   for (const node of document.querySelectorAll(
-    '[class*=shopName],[class*=shop-name],[class*=storeName],[class*=store-name],[class*=venderName],[class*=seller-name],[data-shop-name]',
+    '.shop-menu-accountV1__right-account-top-name,.shop-base__right-title-name,[class*=shopName],[class*=shop-name],[class*=storeName],[class*=store-name],[class*=venderName],[class*=seller-name],[data-shop-name]',
   )) {
     if (!visible(node)) continue;
     pushShopName(node.getAttribute('data-shop-name'));

@@ -7,7 +7,7 @@ import { ExecutionError } from '../execution';
 import { saveImage } from '../importer';
 import { exportProductWorkbook } from '../workbook-export';
 import { JD_TEMPLATE_FORMAT, newProduct } from '../../src/domain';
-import { JD_LOGIN_URL, JD_WORKBENCH, JdLogin } from './jd-login';
+import { JD_TRUSTED_ORIGINS, JD_WORKBENCH, JdLogin } from './jd-login';
 import { JD_ITEM_EDIT, JD_SHOWN } from './jd-publish';
 import type { CollectionState, Product, Shop, ShopGoods } from '../../src/types';
 
@@ -15,16 +15,7 @@ import type { CollectionState, Product, Shop, ShopGoods } from '../../src/types'
  * 京东（京麦商家后台）店铺商品列表采集与详情读取。
  * 供桌面端「店铺商品采集」与 MCP read_shop_listings / read_shop_listing_detail 共用。
  */
-const LIST_URL = 'https://shop.jd.com/jdm/ware/list?status=on_sale';
-const TRUSTED_ORIGINS = [
-  JD_LOGIN_URL,
-  'https://passport.jd.com',
-  'https://shop.jd.com',
-  'https://ware.shop.jd.com',
-  'https://item.shop.jd.com',
-  'https://vender.shop.jd.com',
-  'https://vc.jd.com',
-];
+const LIST_URL = 'https://wares-jdm.jd.com/ware/wareList?activeTab=OnsaleWare&businessModel=0';
 
 const READ_LIST = `(() => {
   ${JD_SHOWN}
@@ -38,12 +29,12 @@ const READ_LIST = `(() => {
     const links = [...r.querySelectorAll('a[href]')];
     const editLink = links.find((a) => /edit|publish/i.test(a.href) && /jd\\.com/i.test(a.href)) || links.find((a) => /编辑/.test(t(a)));
     const linkId = (editLink?.href || '').match(/[?&](?:wareId|ware_id|skuId|id)=(\\d{6,16})/i)?.[1] || '';
-    const textId = text.match(/(?:商品编号|SPU|SKU|ID)\\s*[:：]?\\s*(\\d{6,16})/i)?.[1] || '';
+    const textId = text.match(/(?:商品编码|商品编号|SPU|wareId)\\s*[:：]?\\s*(\\d{6,16})/i)?.[1] || '';
     const goodsId = textId || linkId;
     if (!goodsId || seen.has(goodsId)) continue;
     seen.add(goodsId);
-    const titleEl = r.querySelector('[class*="title"],[class*="ware-name"],a[title]');
-    const title = (titleEl ? titleEl.getAttribute('title') || t(titleEl) : text.split(/(?:商品编号|SPU|SKU|ID)/i)[0]).trim();
+    const titleEl = r.querySelector('.ware-info__name,[class*="title"],[class*="ware-name"],a[title]');
+    const title = (titleEl ? titleEl.getAttribute('title') || t(titleEl) : text.split(/(?:商品编码|商品编号|SPU|wareId)/i)[0]).trim();
     const img = r.querySelector('img');
     const priceMatch = text.match(/[¥￥]\\s*\\d+(?:\\.\\d+)?/);
     rows.push({
@@ -86,7 +77,7 @@ const READ_ITEM = `(() => {
 })()`;
 
 export class JdCollector {
-  private bridge = new BrowserBridge(JD_WORKBENCH, TRUSTED_ORIGINS);
+  private bridge = new BrowserBridge(JD_WORKBENCH, JD_TRUSTED_ORIGINS);
   private shop?: Shop;
   private cancelled = false;
   state: CollectionState = {

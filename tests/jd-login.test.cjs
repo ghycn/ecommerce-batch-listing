@@ -161,3 +161,18 @@ test('后台提示账号密码错误时返回 credentials_rejected 且不重试'
     (err) => err instanceof ShopLoginError && err.loginStatus === 'credentials_rejected',
   );
 });
+
+test('京麦首页先渲染导航菜单时等待店名出现，不触发退出', async () => {
+  const skeleton = {
+    trusted: true,
+    leftLogin: true,
+    names: ['商品', '首页'],
+    shopNames: [],
+    loginPage: false,
+  };
+  const loggedIn = { ...skeleton, shopNames: [shop.name] };
+  const bridge = makeBridge([skeleton, loggedIn, loggedIn]);
+  const identity = await new JdLogin(bridge, async () => '').run(shop, 'relogin');
+  assert.equal(identity.mallName, shop.name);
+  assert.deepEqual(bridge.navigated, [JD_WORKBENCH]);
+});

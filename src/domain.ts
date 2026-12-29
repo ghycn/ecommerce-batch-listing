@@ -381,8 +381,8 @@ export function problems(p: Product, platform?: PlatformId): string[] {
     const j = p.jd;
     if (j.deliveryTime && !['24小时', '48小时', '72小时'].includes(j.deliveryTime))
       out.push('京东发货时效请选择 24小时、48小时或 72小时');
-    if (j.shelfTime && !['保存草稿', '放入待售', '立即上架'].includes(j.shelfTime))
-      out.push('京东上架方式请选择保存草稿、放入待售或立即上架');
+    if (j.shelfTime && !['保存草稿', '放入待售'].includes(j.shelfTime))
+      out.push('京麦自动任务只支持保存草稿或放入待售，正式上架请在京麦后台操作');
     if (j.weight?.trim() && (!/^\d+(\.\d{1,3})?$/.test(j.weight.trim()) || Number(j.weight) <= 0))
       out.push('京东商品毛重（kg）须为正数，最多三位小数');
   }

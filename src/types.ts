@@ -69,7 +69,7 @@ export type JdListing = {
   packListing: string;
   /** 发货时效：24小时 / 48小时 / 72小时。 */
   deliveryTime: string;
-  /** 上架方式：放入待售 / 保存草稿 / 立即上架（默认放入待售，不直接上架售卖）。 */
+  /** 上架方式：放入待售（默认）/ 保存草稿。旧资料中的立即上架须由运营改选。 */
   shelfTime: string;
   /** 商品毛重（kg），选填，部分类目后台必填。 */
   weight?: string;
@@ -430,6 +430,12 @@ export type Task = {
   };
   /** One-use Agent recovery intent: verify an existing login, never submit credentials. */
   loginCheckOnly?: true;
+  /** 京麦保存前记录的京东图片路径，按销售属性值绑定，避免依赖页面行号。 */
+  jdImageManifest?: Array<{
+    kind: 'main' | 'detail' | 'spec' | 'white';
+    values?: string[];
+    keys: string[];
+  }>;
   skuImageManifest?: {
     goodsId: string;
     slots: Record<string, { assetId: string; remoteUrl: string }>;

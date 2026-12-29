@@ -1,14 +1,17 @@
 import path from 'node:path';
+import { jdDraftFacts, openJdDraftRow, readJdList } from './jd-form';
 import { validateLocalImageFiles } from '../importer';
 import { BrowserBridge } from '../browser-bridge';
 import { ExecutionError, type ExecutionContext } from '../execution';
-import { JD_LOGIN_URL, JD_WORKBENCH, JdLogin } from './jd-login';
+import { JD_TRUSTED_ORIGINS, JD_WORKBENCH, JdLogin } from './jd-login';
 import { jdShopIdentityMessage } from './jd-identity';
 import {
   JD_DRAFT_LIST,
   JD_ITEM_EDIT,
   JD_WAITING_LIST,
   JdPublish,
+  buildJdSkuPlan,
+  jdCategorySegments,
   jdListingSettings,
   normalizeJdPublishUrl,
   type JdPublishDeps,
@@ -17,17 +20,6 @@ import type { BackendCheck, Shop, ShopLoginEvent, Task, TaskStep } from '../../s
 import type { PageFacts, PageRecovery, RecoveryResult } from '../agent-service';
 import type { CategoryAttributeAgent } from '../category-attribute-agent';
 import type { VerifiedIdentity } from './registry';
-
-const JD_TRUSTED_ORIGINS = [
-  JD_LOGIN_URL,
-  'https://passport.jd.com',
-  'https://shop.jd.com',
-  'https://ware.shop.jd.com',
-  'https://item.shop.jd.com',
-  'https://vender.shop.jd.com',
-  'https://vc.jd.com',
-  'https://ssa.jd.com',
-];
 
 const stages: Record<string, TaskStep> = {
   连接浏览器并打开京麦后台: 'connect',
@@ -69,6 +61,7 @@ export class JdAdapter {
         c.key === key
           ? ({
               ...c,
+              label: key === 'images' ? '主图、规格图、白底图与详情图' : c.label,
               status,
               message,
               stage: 'form',
@@ -121,38 +114,164 @@ export class JdAdapter {
     };
   }
 
-  /** 已提交过的任务只做读回，绝不重复提交。 */
-  private async readback(t: Task, goodsId: string) {
-    const settings = jdListingSettings(t.productSnapshot);
-    const listBase = settings.shelfTime === '保存草稿' ? JD_DRAFT_LIST : JD_WAITING_LIST;
-    const sep = listBase.includes('?') ? '&' : '?';
-    const listUrl = `${listBase}${sep}wareId=${encodeURIComponent(goodsId)}`;
-    await this.bridge.navigate(listUrl);
-    const row = await this.bridge.wait(
-      async () =>
-        this.bridge
-          .eval<{ found: boolean; text: string; empty: boolean }>(
-            `(() => {
-              const text = document.body?.innerText || '';
-              const rows = [...document.querySelectorAll('table tbody tr,[role="row"],[class*="ware-item"],[class*="goods-row"]')].filter((e) => e.getClientRects().length);
-              const hit = rows
-                .map((e) => (e.innerText || '').replace(/\\s+/g, ' ').trim())
-                .filter((v) => v.includes(${JSON.stringify(goodsId)}));
-              return { found: hit.length > 0, text: hit[0] || '', empty: /暂无数据|没有找到|共\\s*0\\s*条/.test(text) };
-            })()`,
-            5000,
-          )
-          .then((state) => (state.found || state.empty ? state : false)),
-      30000,
-      `未能在京麦商品列表读到商品 ${goodsId}`,
+  private async readWaiting(t: Task, expectedId?: string) {
+    await this.bridge.navigate(JD_WAITING_LIST);
+    const product = t.productSnapshot;
+    return this.bridge.wait(
+      async () => {
+        const rows = await this.bridge.eval<ReturnType<typeof readJdList>>(
+          `(${readJdList.toString()})('ForsaleWare')`,
+        );
+        const hits = rows.filter(
+          (row) =>
+            row.id &&
+            row.title === product.title.trim() &&
+            (expectedId
+              ? row.id === expectedId
+              : row.code === (product.outerId || product.code).trim()),
+        );
+        if (hits.length > 1)
+          throw new ExecutionError(
+            'save_uncertain',
+            '存在多个同名同货号商品，请人工核对',
+            'readback',
+          );
+        return hits[0];
+      },
+      20000,
+      '京麦已下架列表未读到匹配商品，请人工核对',
     );
-    if (!row.found) {
-      throw new ExecutionError(
-        'save_uncertain',
-        `京麦列表中找不到商品 ${goodsId}，请人工核对该商品是否已保存`,
-        'readback',
+  }
+
+  private async readDraft(t: Task, expectedId?: string) {
+    const product = t.productSnapshot;
+    const saved = normalizeJdPublishUrl(t.formUrl);
+    if (expectedId && saved && new URL(saved).searchParams.get('draftId') === expectedId) {
+      await this.bridge.navigate(saved);
+    } else {
+      if (!t.saveAttemptedAt)
+        throw new ExecutionError('save_uncertain', '缺少京麦草稿保存时间，请人工核对', 'readback');
+      // 新建页保存成功后可能仍有离开确认，独立打开草稿箱以免卡住原页面。
+      await this.bridge.navigate(JD_DRAFT_LIST, { newTab: true });
+      const draftTabs = async () => {
+        const { tabs } = await this.bridge.call<{ tabs: Array<{ tabId: number; url: string }> }>(
+          'list_tabs',
+          {},
+        );
+        return tabs.filter((tab) =>
+          tab.url?.startsWith('https://wares-jdm.jd.com/popPublish/?draftId='),
+        );
+      };
+      const existingTabs = new Set((await draftTabs()).map((tab) => tab.tabId));
+      // 京麦通过 window.open 打开草稿。只有已定位的「编辑」使用用户手势，普通 eval 会被拦截。
+      const expression = `(${openJdDraftRow.toString()})(${JSON.stringify(product.title.trim())},${JSON.stringify(t.saveAttemptedAt)},${JSON.stringify(product.brand?.trim() || '')})`;
+      const opened = await this.bridge.wait(
+        async () => {
+          const result = await this.bridge.call<{
+            result?: { value?: ReturnType<typeof openJdDraftRow> };
+            exceptionDetails?: unknown;
+          }>('cdp', {
+            method: 'Runtime.evaluate',
+            params: { expression, userGesture: true, returnByValue: true },
+          });
+          if (result.exceptionDetails || !result.result)
+            throw new ExecutionError('save_uncertain', '无法核对草稿编辑入口', 'readback');
+          return result.result.value;
+        },
+        16000,
+        '京麦草稿箱没有匹配本次保存时间和标题的记录，请人工核对',
+      );
+      if (opened === 'ambiguous')
+        throw new ExecutionError(
+          'save_uncertain',
+          '本次保存时间内有多条同名草稿，请人工核对',
+          'readback',
+        );
+      await this.bridge.wait(
+        async () => {
+          const fresh = (await draftTabs()).filter((tab) => !existingTabs.has(tab.tabId));
+          if (fresh.length !== 1) return false;
+          const id = new URL(fresh[0].url).searchParams.get('draftId');
+          if (!id || !/^\d+$/.test(id) || (expectedId && expectedId !== id)) return false;
+          return this.bridge.focusTab(fresh[0].url);
+        },
+        12000,
+        '京麦未打开草稿编辑页，请核对原草稿',
       );
     }
+    const facts = await this.bridge.wait(
+      async () => {
+        const current = await this.bridge.eval<ReturnType<typeof jdDraftFacts>>(
+          `(${jdDraftFacts.toString()})()`,
+        );
+        if (
+          !current ||
+          (product.category && !current.category) ||
+          // 京麦先渲染品牌编号，随后异步替换为“品牌名[编号]”。
+          (product.brand &&
+            (!current.brand ||
+              (/^-?\d+$/.test(current.brand) && current.brand !== product.brand.trim()))) ||
+          current.main !== product.main.length ||
+          current.detail !== product.detail.length
+        )
+          return false;
+        return current;
+      },
+      18000,
+      '未能在京麦草稿编辑页核对类目、品牌、标题、货号和图片数量',
+    );
+    if (
+      (expectedId && facts.id !== expectedId) ||
+      facts.title !== product.title.trim() ||
+      facts.code !== (product.outerId || product.code).trim()
+    )
+      throw new ExecutionError(
+        'save_uncertain',
+        '京麦草稿编号、标题或货号与本次任务不一致，请人工核对',
+        'readback',
+      );
+    if (product.category) {
+      const expected = jdCategorySegments(product.category);
+      const actual = jdCategorySegments(facts.category);
+      this.check(
+        'category',
+        expected.length > 0 &&
+          expected.every((v, i) => actual[actual.length - expected.length + i] === v),
+        `京麦草稿类目「${facts.category}」，资料类目「${product.category}」`,
+      );
+    }
+    if (product.brand)
+      this.check(
+        'brand',
+        facts.brand === product.brand.trim(),
+        `京麦草稿品牌「${facts.brand}」，资料品牌「${product.brand}」`,
+      );
+    this.patch(t, { goodsId: facts.id, formUrl: facts.formUrl }, `已定位京麦草稿 ${facts.id}`);
+    await new JdPublish(this.publishDeps()).verifyListing(
+      buildJdSkuPlan(product),
+      t.jdImageManifest,
+    );
+    const specCount = t.jdImageManifest?.filter((item) => item.kind === 'spec').length;
+    const whiteCount = t.jdImageManifest?.filter((item) => item.kind === 'white').length;
+    const whiteSummary = whiteCount ? `、白底图覆盖 ${whiteCount} 个 SKU` : '';
+    this.setCheck(
+      'images',
+      'passed',
+      specCount === undefined
+        ? `草稿已读回主图 ${facts.main} 张、详情图 ${facts.detail} 张`
+        : `草稿已逐张核对主图 ${facts.main} 张、规格图 ${specCount} 张、详情图 ${facts.detail} 张${whiteSummary}，图片顺序和规格对应一致`,
+    );
+    return {
+      id: facts.id,
+      text: `京麦草稿 ${facts.id} 已核对标题、货号、图片数量及 ${product.skus.length} 个 SKU`,
+    };
+  }
+
+  /** 已提交过的任务只做读回，绝不重复提交。 */
+  private async readback(t: Task, expectedId?: string) {
+    const draft = jdListingSettings(t.productSnapshot).shelfTime === '保存草稿';
+    const row = draft ? await this.readDraft(t, expectedId) : await this.readWaiting(t, expectedId);
+    const goodsId = row.id;
     this.patch(
       t,
       {
@@ -160,12 +279,12 @@ export class JdAdapter {
         status: 'succeeded',
         result: {
           goodsId,
-          status: settings.shelfTime === '保存草稿' ? '草稿已核对' : '待售已核对',
+          status: draft ? '草稿已核对' : '待售已核对',
           shopName: t.shopName,
           title: t.title,
           verifiedAt: new Date().toISOString(),
         },
-        phase: '草稿已读回',
+        phase: draft ? '草稿已读回' : '待售已读回',
         message: row.text.slice(0, 200),
       },
       `京麦列表已确认：${row.text.slice(0, 120)}`,
@@ -210,13 +329,13 @@ export class JdAdapter {
     if (loginCheckOnly) return;
 
     if (t.saveAttemptedAt || t.goodsId) {
-      if (!t.goodsId)
+      if (!t.goodsId && jdListingSettings(t.productSnapshot).shelfTime !== '保存草稿')
         throw new ExecutionError(
           'save_uncertain',
           '任务已标记为提交过但缺少商品编号，请人工核对京麦草稿箱/待售列表后再决定是否重跑',
           'readback',
         );
-      await this.timed(t, '读回京东商品', async () => await this.readback(t, t.goodsId!));
+      await this.timed(t, '读回京东商品', async () => await this.readback(t, t.goodsId));
       return;
     }
     if (restart && t.previousGoodsIds?.length)
@@ -255,8 +374,8 @@ export class JdAdapter {
     return this.bridge.eval<PageFacts>(
       `(() => {
         const params = new URL(location.href).searchParams;
-        const id = params.get('wareId') || params.get('id');
-        if (!/(^|\\.)jd\\.com$/.test(location.hostname) || (id && id !== ${JSON.stringify(t.goodsId)}))
+        const id = params.get('draftId') || params.get('productId') || params.get('wareId') || params.get('id');
+        if (!/(^|\\.)jd\\.com$/.test(location.hostname) || id !== ${JSON.stringify(t.goodsId)})
           return { available: false, reason: '当前页面不是该商品的填写页' };
         const shown = (e) => { if (!e) return false; const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
         const text = (e) => (e?.innerText || e?.textContent || '').replace(/\\s+/g, ' ').trim();
