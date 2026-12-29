@@ -17,6 +17,7 @@ import path from 'node:path';
 import { BrowserBridge, delay } from '../browser-bridge';
 import { ExecutionError, type ExecutionContext } from '../execution';
 import type { Product, Shop, Task, TaskStep } from '../../src/types';
+import { isLinkProduct } from '../../src/domain';
 import {
   type CategoryAttributeAgent,
   type CategoryRecipe,
@@ -109,6 +110,14 @@ export const TAOBAO_SHELF_TIME_INDEX: Record<string, number> = {
   定时上架: 1,
   放入仓库: 2,
 };
+export function assertWarehouseSelection(product: Product, label: string) {
+  if (isLinkProduct(product) && label.trim() !== '放入仓库')
+    throw new ExecutionError(
+      'form_changed',
+      '未确认上架时间为「放入仓库」，已停止提交，请核对商品页',
+      'inspect_form',
+    );
+}
 /** 发货时间单选的顺序，与后台一致。 */
 export const TAOBAO_DELIVERY_TIME_INDEX: Record<string, number> = {
   今日发: 0,
@@ -1556,6 +1565,13 @@ export class TaobaoPublish {
             true,
             errors,
           );
+        if (isLinkProduct(product)) {
+          const label = await this.bridge.eval<string>(`(() => {
+            const radio=document.querySelector('#sell-field-shelfTime input[type="radio"]:checked');
+            return radio?.closest('label')?.innerText || '';
+          })()`);
+          assertWarehouseSelection(product, label);
+        }
         // 真正点击提交前再落盘保存意图：前期类目/表单失败不误标为「保存结果待核对」。
         this.deps.patch(
           { saveAttemptedAt: new Date().toISOString(), phase: '正在提交保存草稿' },

@@ -82,6 +82,7 @@ import {
   validateDiagnosticUploadUrl,
 } from './diagnostic-bundle';
 import { ShopCollector } from './shop-collector';
+import { LinkCollector } from './link-collector';
 import { TaobaoCollector } from './platforms/taobao-collector';
 import { DouyinCollector } from './douyin-collector';
 import { attributeSheetWorkbook } from './douyin-attribute-sheet';
@@ -149,6 +150,7 @@ let mcpTaobaoCollector: TaobaoCollector;
 let mcpDouyinCollector: DouyinCollector;
 /** 当前活动的采集器：按店铺平台在 collection:list 时切换。 */
 let activeCollector: ShopCollector | TaobaoCollector | DouyinCollector;
+const linkCollector = new LinkCollector();
 const root = () => app.getAppPath();
 const resource = (...segments: string[]) =>
   path.join(
@@ -415,6 +417,7 @@ async function createWindow() {
     await window.loadURL(process.env.GOODS_DEV_URL);
   else await window.loadFile(path.join(root(), 'dist', 'index.html'));
   window.on('closed', () => {
+    linkCollector.cancel();
     window = null;
   });
 }
@@ -1216,6 +1219,20 @@ else {
                 normalizePlatform(current.platform) === 'douyin',
             ),
       );
+      handler('links:collect', (input) => {
+        if (input?.useBrowser) {
+          guardAgent();
+          if (runner.isActive) throw Error('请先等待上架任务完成');
+        }
+        return linkCollector.collect(
+          input,
+          store,
+          assetsDir(),
+          app.getPath('downloads'),
+          bridgeSetup,
+        );
+      });
+      handler('links:cancel', () => linkCollector.cancel());
       handler('collection:state', () => activeCollector.state);
       handler('collection:cancel', () => activeCollector.cancel());
       handler(
@@ -2765,6 +2782,7 @@ else {
     if (process.platform !== 'darwin') app.quit();
   });
   app.on('before-quit', () => {
+    linkCollector.cancel();
     void mcpServer?.stop();
     mcpPddCollector?.cancel();
     mcpTaobaoCollector?.cancel();

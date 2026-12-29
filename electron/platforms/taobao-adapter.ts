@@ -141,7 +141,7 @@ export class TaobaoAdapter {
             `(() => {
             const text=document.body.innerText||'';
             const rows=[...document.querySelectorAll('table tbody tr')].filter(e=>e.getClientRects().length);
-            const hit=rows.map(e=>(e.innerText||'').replace(/\\s+/g,' ').trim()).filter(v=>v.includes(${JSON.stringify(goodsId)}));
+            const hit=rows.map(e=>(e.innerText||'').replace(/\\s+/g,' ').trim()).filter(v=>v.match(/\\d+/g)?.includes(${JSON.stringify(goodsId)}));
             return {found:hit.length>0,text:hit[0]||'',empty:/没有数据/.test(text)};
           })()`,
           )
@@ -159,6 +159,14 @@ export class TaobaoAdapter {
       t,
       {
         goodsId,
+        status: 'succeeded',
+        result: {
+          goodsId,
+          status: '仓库已核对',
+          shopName: t.shopName,
+          title: t.title,
+          verifiedAt: new Date().toISOString(),
+        },
         phase: '草稿已读回',
         message: row.text.slice(0, 200),
       },

@@ -89,6 +89,10 @@ export function imageUploadSizeLimit(
  * 所以只有拼多多需要它 —— 淘宝任务不该因为这一栏留空就被拦下。
  */
 export const requiresFreightTemplate = (platform: PlatformId) => platform !== 'taobao';
+export const isLinkProduct = (p: Product) => p.source?.startsWith('链接采集 · ');
+export function linkTarget(p: Product): PlatformId {
+  return isTaobaoProduct(p) ? 'taobao' : isDouyinProduct(p) ? 'douyin' : 'pdd';
+}
 export function usesBrowserLogin(shop: Shop) {
   if (shop.browserProfile?.provider === 'order-collector')
     return (
@@ -200,6 +204,14 @@ export function problems(p: Product, platform?: PlatformId): string[] {
   const out: string[] = [];
   const taobao = isTaobaoProduct(p);
   const douyin = platform === 'douyin' || (platform === undefined && isDouyinProduct(p));
+  if (isLinkProduct(p)) {
+    const target = linkTarget(p);
+    if (platform && platform !== target)
+      out.push('商品模板与目标店铺平台不同，请返回采集结果重新选择上架平台');
+    if (requiresFreightTemplate(target) && !p.freight.trim()) out.push('请填写目标店铺的运费模板');
+    if (target === 'taobao' && p.taobao?.shelfTime !== '放入仓库')
+      out.push('采集到淘宝的商品须选择放入仓库');
+  }
   for (const [key, label] of [
     ['code', '商品编码'],
     ['title', '商品标题'],

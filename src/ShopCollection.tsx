@@ -21,7 +21,9 @@ import {
 } from 'lucide-react';
 import { Modal } from './components';
 import { normalizePlatform, platformMeta } from './platforms';
-import type { CollectionState, Shop, ShopGoods } from './types';
+import type { CollectionState, Product, Shop, ShopGoods } from './types';
+import { LinkCollection } from './LinkCollection';
+import { webDebug } from './dev-mode';
 
 const empty: CollectionState = {
   shopId: '',
@@ -52,12 +54,16 @@ function rowStatus(g: ShopGoods) {
 }
 export function ShopCollection({
   shops,
+  products,
   disabled,
   onAdd,
   onBrowserSetup,
   onLibraryChanged,
   onOpenLibrary,
+  onReview,
 }: {
+  onReview: (products: Product[]) => void;
+  products: Product[];
   shops: Shop[];
   disabled: boolean;
   onAdd: () => void;
@@ -66,6 +72,7 @@ export function ShopCollection({
   onOpenLibrary: () => void;
 }) {
   const [state, setState] = useState(empty);
+  const [links, setLinks] = useState(webDebug);
   const [selected, setSelected] = useState(new Set<string>());
   const [listFilter, setListFilter] = useState<'all' | 'selected' | 'done' | 'failed'>('all');
   const [previewGoods, setPreviewGoods] = useState<ShopGoods | null>(null);
@@ -207,14 +214,32 @@ export function ShopCollection({
       <div className="page-heading collection-heading">
         <div>
           <h1>店铺商品采集</h1>
-          <p>勾选在售商品导出成 Excel（拼多多、淘宝可同时存入资料库，抖店出 Excel 并下载商品图）</p>
+          <p>
+            {links
+              ? webDebug
+                ? '可导入真实店透视表格和图片，商品保存在独立调试库，选店与上架仅模拟。'
+                : '从其他店铺采集商品，核对资料后保存到自己的店铺草稿箱'
+              : '读取已绑定店铺的在售商品，勾选后导出含图 Excel'}
+          </p>
         </div>
-        <span className="collection-format">
-          <FileSpreadsheet size={15} strokeWidth={1.75} aria-hidden="true" />
-          含图 Excel <span aria-hidden="true">·</span> 多件 ZIP
-        </span>
+        <div className="link-tabs">
+          <button
+            disabled={webDebug}
+            title={webDebug ? '自有店铺采集请用桌面版' : undefined}
+            aria-pressed={!links}
+            onClick={() => setLinks(false)}
+          >
+            我的店铺
+          </button>
+          <button aria-pressed={links} onClick={() => setLinks(true)}>
+            粘贴商品链接
+          </button>
+        </div>
       </div>
-      <div className="collection-workspace">
+      <div hidden={!links}>
+        <LinkCollection products={products} disabled={disabled || busy} onReview={onReview} />
+      </div>
+      <div className="collection-workspace" hidden={links}>
         <section className="collection-controls" aria-label="选择来源店铺">
           <span className="collection-source-icon" aria-hidden="true">
             <Store size={18} strokeWidth={1.75} />

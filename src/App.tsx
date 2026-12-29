@@ -53,6 +53,8 @@ import {
   DOUYIN_TEMPLATE_FORMAT,
   TAOBAO_TEMPLATE_FORMAT,
   isDouyinProduct,
+  isLinkProduct,
+  linkTarget,
   isTaobaoProduct,
   lowestPrice,
   missingSkuImages,
@@ -808,6 +810,11 @@ export default function App() {
             {!loading && !fatal ? (
               <ShopCollection
                 shops={data.shops}
+                products={data.products}
+                onReview={(products) => {
+                  setPendingAutoPickIds(products.map((p) => p.id));
+                  setPending(products);
+                }}
                 disabled={running}
                 onAdd={() => {
                   setNewShopPlatform('pdd');
@@ -1589,23 +1596,26 @@ export default function App() {
             setPending(null);
             setPendingAutoPickIds([]);
           }}
-          onSaved={async () => {
+          onSaved={async (saved) => {
             const latest = await window.desktop.load();
             acceptWorkspace(latest);
             setPending(null);
-            const autoIds = pendingAutoPickIds;
+            const autoIds = pendingAutoPickIds.length ? saved.map((p) => p.id) : [];
             setPendingAutoPickIds([]);
             const readyAutoIds = autoIds.filter((id) => {
               const p = latest.products.find((item) => item.id === id);
               return p && problems(p).length === 0;
             });
             setPage('products');
-            if (readyAutoIds.length) {
+            if (readyAutoIds.length && readyAutoIds.length === autoIds.length) {
+              setShareMode(false);
               setSelected(new Set(readyAutoIds));
               setPicking(true);
               setNotice('商品资料已补齐并保存，请选择目标店铺并发上架');
             } else {
-              setNotice('商品资料已保存');
+              setNotice(
+                autoIds.length ? '商品资料已保存，请补齐待处理项后选择店铺' : '商品资料已保存',
+              );
             }
           }}
         />
@@ -1663,6 +1673,12 @@ export default function App() {
       ) : null}
       {picking ? (
         <ShopPicker
+          targetPlatform={
+            chosen.length &&
+            chosen.every((p) => isLinkProduct(p) && linkTarget(p) === linkTarget(chosen[0]))
+              ? linkTarget(chosen[0])
+              : undefined
+          }
           shops={data.shops}
           count={chosen.length}
           bitStatus={bitStatus}

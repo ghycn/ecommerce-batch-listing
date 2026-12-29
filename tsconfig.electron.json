@@ -21,6 +21,8 @@
     "src/task-progress.ts",
     "src/product-list.ts",
     "src/order-shops.ts",
+    "src/product-links.ts",
+    "src/link-data.ts",
     "src/workspace-state.ts",
     "src/ai-image-prompt-presets.ts"
   ]

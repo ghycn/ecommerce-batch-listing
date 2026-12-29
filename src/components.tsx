@@ -50,6 +50,7 @@ import {
   productChanges,
   resolveShopName,
   isStructuredProduct,
+  isLinkProduct,
   isTaobaoProduct,
   isDouyinProduct,
   missingSkuImages,
@@ -182,7 +183,7 @@ export function Recognition({
   existing: Product[];
   shops: Shop[];
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (records: Product[]) => Promise<void>;
 }) {
   const [products, setProducts] = useState(initial);
   const [section, setSection] = useState<EditorSection>('basic');
@@ -267,7 +268,10 @@ export function Recognition({
       (sku) => /\.\d{3,}/.test(sku.group || '') || /\.\d{3,}/.test(sku.single || ''),
     );
     const reference = Number(p.reference);
-    const referenceLow = highest > 0 && !(Number.isFinite(reference) && reference > highest);
+    const referenceLow =
+      platformFor(p) === 'pdd' &&
+      highest > 0 &&
+      !(Number.isFinite(reference) && reference > highest);
     return {
       needsRound,
       referenceLow,
@@ -361,7 +365,7 @@ export function Recognition({
         return;
       }
       await window.desktop.saveProducts(records);
-      await onSaved();
+      await onSaved(records);
       onClose();
     } catch (e) {
       setError((e as Error).message);
@@ -379,7 +383,14 @@ export function Recognition({
     <label key={key}>
       {key === 'skuCode' ? '规格编码（选填）' : label}
       <>
-        {key === 'freight' ? (
+        {key === 'freight' && isLinkProduct(p) ? (
+          <input
+            aria-label="运费模板"
+            value={p.freight}
+            placeholder="请按目标店铺的模板填写"
+            onChange={(e) => field('freight', e.target.value)}
+          />
+        ) : key === 'freight' ? (
           <select
             aria-label="运费模板"
             value={p.freight}
@@ -841,9 +852,12 @@ export function Recognition({
                     product={p}
                     platform={platformFor(p)}
                     disabled={busy}
-                    pricingFields={extraFields
-                      .filter(([key]) => key === 'reference' || key === 'discount')
-                      .map(extraField)}
+                    pricingFields={
+                      platformFor(p) === 'pdd' &&
+                      extraFields
+                        .filter(([key]) => key === 'reference' || key === 'discount')
+                        .map(extraField)
+                    }
                     onChange={(skus) => update((p) => ({ ...p, skus }))}
                     onImage={(target) => void supplement(target)}
                     onPreview={(asset) => {
@@ -957,11 +971,60 @@ export function Recognition({
                   <h3>发货设置</h3>
                 </div>
                 <div className="field-grid">
-                  {extraFields
-                    .filter(
-                      ([key]) => !['reference', 'discount', 'skuCode', 'foldable'].includes(key),
-                    )
-                    .map(extraField)}
+                  {p.taobao ? (
+                    <>
+                      {(
+                        [
+                          ['originProvince', '发货省份'],
+                          ['originCity', '发货城市'],
+                        ] as const
+                      ).map(([key, title]) => (
+                        <label key={key}>
+                          {title}
+                          <input
+                            aria-label={title}
+                            value={p.taobao![key]}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              update((prev) => ({
+                                ...prev,
+                                taobao: { ...prev.taobao!, [key]: value },
+                              }));
+                            }}
+                          />
+                        </label>
+                      ))}
+                      {(
+                        [
+                          ['deliveryTime', '发货时间', ['今日发', '48小时', '大于48小时']],
+                          ['freightBearer', '运费承担', ['卖家承担', '买家承担']],
+                        ] as const
+                      ).map(([key, title, values]) => (
+                        <label key={key}>
+                          {title}
+                          <select
+                            value={p.taobao![key]}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              update((prev) => ({
+                                ...prev,
+                                taobao: { ...prev.taobao!, [key]: value },
+                              }));
+                            }}
+                          >
+                            {values.map((v) => (
+                              <option key={v}>{v}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                      <p className="quiet-note">上架方式为{p.taobao.shelfTime}</p>
+                    </>
+                  ) : (
+                    extraFields
+                      .filter(([key]) => key === 'freight' || key === 'shipping')
+                      .map(extraField)
+                  )}
                 </div>
                 {isStructuredProduct(p) ? (
                   <>

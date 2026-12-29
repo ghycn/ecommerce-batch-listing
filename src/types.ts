@@ -732,6 +732,10 @@ export type CopilotChatResponse = {
 };
 
 export interface DesktopApi {
+  collectProductLink(
+    input: import('./product-links').LinkInput,
+  ): Promise<import('./product-links').LinkItem>;
+  cancelProductLink(): Promise<void>;
   collectionState(): Promise<CollectionState>;
   collectShop(shopId: string): Promise<CollectionState>;
   exportShopGoods(goodsIds: string[]): Promise<CollectionState | null>;

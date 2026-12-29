@@ -15,6 +15,8 @@ const call = async (name: string, value?: unknown) => {
   return response.data;
 };
 const api: DesktopApi = {
+  collectProductLink: (input) => call('links:collect', input),
+  cancelProductLink: () => call('links:cancel'),
   collectionState: () => call('collection:state'),
   collectShop: (id) => call('collection:list', id),
   exportShopGoods: (ids) => call('collection:export', ids),

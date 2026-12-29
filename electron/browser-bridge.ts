@@ -136,6 +136,18 @@ export class BrowserBridge {
       clearTimeout(timer);
     }
   }
+  /** 读取外部商品时单独开页，不借用、切换或关闭运营自己的标签。 */
+  async openProductTab(setup: BridgeSetup) {
+    const status = await setup.start();
+    if (status.state !== 'ready')
+      throw Error('请先连接 Edge / Chrome 的 Kimi 浏览器扩展，或选择内置读取');
+    this.url = status.httpAddress;
+    await this.call(
+      'navigate',
+      { url: this.startUrl, newTab: true, group_title: '商品链接采集' },
+      20000,
+    );
+  }
   async connect(profile?: ShopBrowserProfile) {
     if (profile?.provider === 'order-collector') {
       // 专用商品标签页。不能通过 find_tab 抢占订单采集正在使用的页面。
