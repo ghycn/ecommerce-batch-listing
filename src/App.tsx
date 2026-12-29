@@ -436,7 +436,7 @@ export default function App() {
         ...structuredClone(product),
         templateFormat: formatMap[nextPlatform],
         ...(nextPlatform === 'jd' && !product.jd
-          ? { jd: { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '放入待售' } }
+          ? { jd: { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '保存草稿' } }
           : {}),
         ...(mismatchedShop ? { shopId: undefined, expectedShop: '' } : {}),
       };
@@ -1554,7 +1554,7 @@ export default function App() {
                       ];
                       return labels.length
                         ? `保存到${labels.join('、')}后台草稿箱`
-                        : '支持拼多多、淘宝、抖店后台草稿';
+                        : '支持拼多多、淘宝、抖店和京东后台草稿';
                     })()}
           </span>
         </footer>
@@ -1707,7 +1707,10 @@ export default function App() {
         <ShopPicker
           targetPlatform={
             chosen.length &&
-            chosen.every((p) => isLinkProduct(p) && linkTarget(p) === linkTarget(chosen[0]))
+            chosen.every(
+              (p) =>
+                (isLinkProduct(p) || isJdProduct(p)) && linkTarget(p) === linkTarget(chosen[0]),
+            )
               ? linkTarget(chosen[0])
               : undefined
           }

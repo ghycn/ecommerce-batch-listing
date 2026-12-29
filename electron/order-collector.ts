@@ -60,11 +60,13 @@ function directoryRows(raw: unknown, service: Service): WindowEntry[] {
         ? 'douyin'
         : p.platform === 'taobao' || p.platform === 'tmall'
           ? 'taobao'
-          : p.platform === 'pinduoduo'
-            ? 'pdd'
-            : null;
+          : p.platform === 'jd'
+            ? 'jd'
+            : p.platform === 'pinduoduo'
+              ? 'pdd'
+              : null;
     const shop: OrderShop = { id, name, channel, platform };
-    if (platform === 'taobao' || platform === 'douyin')
+    if (platform === 'taobao' || platform === 'douyin' || platform === 'jd')
       shop.session = p.has_session === true ? 'saved' : 'missing';
     rows.push({ shop, key, port, sellerId, service });
   }
@@ -142,8 +144,14 @@ export class OrderCollector {
       throw Error('订单采集未确认目标店铺，请到指标看板检查该店窗口');
     // 打开接口是异步的，等待恢复完成后再新建商品标签页。
     const deadline = Date.now() + 28000;
-    const origin =
-      shop.platform === 'douyin' ? 'https://fxg.jinritemai.com/' : 'https://myseller.taobao.com/';
+    const origins =
+      shop.platform === 'jd'
+        ? ['https://shop.jd.com/', 'https://wares-jdm.jd.com/', 'https://ware-jdm.jd.com/']
+        : [
+            shop.platform === 'douyin'
+              ? 'https://fxg.jinritemai.com/'
+              : 'https://myseller.taobao.com/',
+          ];
     do {
       const version = await this.json(port, '/json/version', undefined, 1000).catch(() => null);
       if (version) {
@@ -158,7 +166,10 @@ export class OrderCollector {
         if (
           Array.isArray(pages) &&
           pages.some(
-            (p) => p?.type === 'page' && typeof p.url === 'string' && p.url.startsWith(origin),
+            (p) =>
+              p?.type === 'page' &&
+              typeof p.url === 'string' &&
+              origins.some((origin) => p.url.startsWith(origin)),
           )
         )
           return ws.replace('ws://localhost:', 'ws://127.0.0.1:');

@@ -77,7 +77,7 @@ export class JdAdapter {
     mode: 'relogin' | 'check',
     onEvent: (event: ShopLoginEvent) => void,
   ): Promise<VerifiedIdentity | undefined> {
-    if (mode === 'relogin') {
+    if (mode === 'relogin' || shop.browserProfile?.provider === 'order-collector') {
       const startedAt = new Date().toISOString();
       const start = performance.now();
       onEvent({ name: '连接浏览器并打开京麦后台', startedAt, status: 'running' });

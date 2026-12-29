@@ -71,8 +71,13 @@ test('网页按目标平台显示真实店名，未开放平台不能误入拼�
   assert.ok(tb.shops.every((s) => !s.credentialsSaved && !s.account && !s.browserProfile));
   assert.equal(tb.other.length, 3);
   assert.deepEqual(shopPickerOptions(preview, [], 'taobao', true).shops, preview);
+  const jd = shopPickerOptions(preview, shops, 'jd', true);
+  assert.deepEqual(
+    jd.shops.map((s) => [s.name, s.platform]),
+    [['二号店', 'jd']],
+  );
   const all = shopPickerOptions([], shops, undefined, true);
-  assert.deepEqual(all.shops.map((s) => s.platform).sort(), ['douyin', 'taobao', 'taobao']);
+  assert.deepEqual(all.shops.map((s) => s.platform).sort(), ['douyin', 'jd', 'taobao', 'taobao']);
   assert.ok(all.other.every((s) => s.platform === null));
 });
 
@@ -81,6 +86,6 @@ test('桌面版保留本机店铺身份，外部店铺未配置前不能创建�
   const local = [{ id: 'local', name: '一号店', platform: 'taobao', account: 'local-only' }];
   const result = shopPickerOptions(local, shops, undefined, false);
   assert.deepEqual(result.shops, local);
-  assert.deepEqual(result.pending.map((s) => s.channel).sort(), ['天猫', '抖店']);
-  assert.equal(result.other.length, 2);
+  assert.deepEqual(result.pending.map((s) => s.channel).sort(), ['京东', '天猫', '抖店']);
+  assert.equal(result.other.length, 1);
 });

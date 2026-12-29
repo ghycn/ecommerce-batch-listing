@@ -176,3 +176,26 @@ test('京麦首页先渲染导航菜单时等待店名出现，不触发退出',
   assert.equal(identity.mallName, shop.name);
   assert.deepEqual(bridge.navigated, [JD_WORKBENCH]);
 });
+
+test('京东订单采集窗口先连接再核对，错店时不重登、不取密码、不清理会话', async () => {
+  const { JdAdapter } = require('../dist-electron/electron/platforms/jd-adapter');
+  const profile = { provider: 'order-collector', profileId: 'order:' + 'a'.repeat(64) };
+  const candidate = { ...shop, browserProfile: profile, loginMode: 'browser', account: '' };
+  const state = { trusted: true, leftLogin: true, shopNames: [shop.name], names: [shop.name] };
+  const bridge = makeBridge([state]);
+  const connected = [];
+  bridge.connect = async (p) => connected.push(p);
+  const adapter = new JdAdapter('', async () => assert.fail('不应读取密码'));
+  adapter.bridge = bridge;
+  assert.equal((await adapter.verifyLogin(candidate, 'check', () => {})).mallName, shop.name);
+  state.shopNames = ['其他店'];
+  for (const mode of ['check', 'relogin'])
+    await assert.rejects(
+      adapter.verifyLogin(candidate, mode, () => {}),
+      /不一致/,
+    );
+  assert.deepEqual(connected, [profile, profile, profile]);
+  assert.deepEqual(bridge.navigated, []);
+  assert.deepEqual(bridge.cdpCalls, []);
+  assert.deepEqual(bridge.filled, []);
+});

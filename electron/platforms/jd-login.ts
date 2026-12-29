@@ -288,7 +288,8 @@ export class JdLogin {
     mode: 'reuse' | 'relogin' | 'check' = 'relogin',
   ): Promise<{ mallId?: number; mallName?: string } | undefined> {
     this.lastState = undefined;
-    if (mode === 'check') {
+    // 复用采集窗口只核验当前店铺，不在共享会话里退出、清理 Cookie 或尝试密码登录。
+    if (mode === 'check' || shop.browserProfile?.provider === 'order-collector') {
       const verified = await this.step('核对京麦后台店铺', () => this.verify(shop));
       return verified.venderId
         ? { mallId: verified.venderId, mallName: shop.name }

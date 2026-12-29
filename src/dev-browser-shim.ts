@@ -144,10 +144,10 @@ export function installDevBrowserShim(): void {
   };
   if (webDebug) {
     workspaceState.products = [];
-    workspaceState.shops = (['pdd', 'taobao', 'douyin'] as const).map((platform, i) => ({
+    workspaceState.shops = (['pdd', 'taobao', 'douyin', 'jd'] as const).map((platform, i) => ({
       id: 'preview-' + platform,
       platform,
-      name: ['拼多多模拟店', '淘宝模拟店', '抖音模拟店'][i],
+      name: ['拼多多模拟店', '淘宝模拟店', '抖音模拟店', '京东模拟店'][i],
       account: 'preview-' + platform,
       credentialsSaved: true,
       updatedAt: new Date().toISOString(),

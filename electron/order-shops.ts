@@ -8,6 +8,9 @@ import type { OrderShopDirectory, PlatformId } from '../src/types';
 
 // 只接受采集库的明确渠道名。不能用 normalizePlatform，它会把未知值当成拼多多。
 const channels = new Map<string, PlatformId>([
+  ['京东', 'jd'],
+  ['京麦', 'jd'],
+  ['jd', 'jd'],
   ['千牛', 'taobao'],
   ['淘宝', 'taobao'],
   ['天猫', 'taobao'],

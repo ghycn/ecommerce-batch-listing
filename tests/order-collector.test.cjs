@@ -43,7 +43,7 @@ function fixture(t, rows = [profile], rpc = true) {
       return success({ ok: true, profile_id: state.opened, shop: profile.shop_name }, 202);
     if (route === '/json/version') return success({ webSocketDebuggerUrl: state.ws });
     if (route === '/json/list')
-      return success([{ type: 'page', url: 'https://myseller.taobao.com/home.htm' }]);
+      return success([{ type: 'page', url: state.page || 'https://myseller.taobao.com/home.htm' }]);
     throw Error('unexpected request');
   };
   const collector = new OrderCollector(transport);
@@ -68,7 +68,8 @@ test('指标看板只返回目录和会话是否存在，端口、账号、后�
   const dir = await collector.directory();
   assert.equal(dir.shops.length, 2);
   assert.equal(dir.shops[0].session, 'saved');
-  assert.equal(dir.shops[1].platform, null);
+  assert.equal(dir.shops[1].platform, 'jd');
+  assert.equal(dir.shops[1].session, 'saved');
   assert.doesNotMatch(JSON.stringify(dir), /9343|taobao-03|private|account|seller_id/);
   assert.deepEqual(calls, [['8766', 'GET', '/api/profiles']]);
 });
@@ -180,4 +181,44 @@ test('订单采集窗口只核验身份，即使点重新登录也不自动退�
   };
   await assert.rejects(dy.ensureTargetShop({}, { ...shop, douyinShopId: '67890' }), /店铺/);
   assert.equal(calls.length, 3);
+});
+
+test('京东采集店铺可选择和绑定，使用登记的京麦窗口并按店铺创建草稿任务', async (t) => {
+  const { collector, state } = fixture(t, [{ ...profile, platform: 'jd' }]);
+  state.page = 'https://shop.jd.com/home';
+  const { shopPickerOptions } = require('../dist-electron/src/order-shops');
+  const { toTargetProduct } = require('../dist-electron/src/product-links');
+  const { linkTarget } = require('../dist-electron/src/domain');
+  const { prepareTasks } = require('../dist-electron/electron/task-runner');
+  const { parseWorkbook } = require('../dist-electron/electron/importer');
+  const store = await temporaryStore(t);
+  const [sample] = await parseWorkbook(path.resolve('resources/templates/京东商品资料示例.xlsx'));
+  const product = toTargetProduct(
+    {
+      platform: 'taobao',
+      goodsId: '1234',
+      title: '测试小号',
+      brand: '无品牌',
+      price: '199',
+      variants: [],
+      main: [sample.images[sample.main[0]]],
+      detail: [],
+    },
+    'jd',
+    { category: '乐器 > 小号' },
+  );
+  assert.equal(linkTarget(product), 'jd');
+  assert.equal(product.jd.shelfTime, '保存草稿');
+  const directory = await collector.directory();
+  const [entry] = shopPickerOptions([], directory.shops, linkTarget(product), false).pending;
+  assert.equal(entry.channel, '京东');
+  assert.equal(await collector.open(entry.id), state.ws);
+  const shop = await collector.bind(store, entry.id, async (s) => assert.equal(s.platform, 'jd'));
+  assert.equal(usesBrowserLogin(shop), true);
+  store.saveProducts([product]);
+  const [taskId] = prepareTasks(store, { shopId: shop.id, productIds: [product.id] });
+  const task = store.all('tasks').find((t) => t.id === taskId);
+  assert.equal(task.shopId, shop.id);
+  assert.equal(task.platform, 'jd');
+  assert.equal(task.productSnapshot.jd.shelfTime, '保存草稿');
 });

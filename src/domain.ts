@@ -105,7 +105,7 @@ export function usesBrowserLogin(shop: Shop) {
   if (shop.browserProfile?.provider === 'order-collector')
     return (
       shop.loginMode === 'browser' &&
-      (shop.platform === 'taobao' || shop.platform === 'douyin') &&
+      (shop.platform === 'taobao' || shop.platform === 'douyin' || shop.platform === 'jd') &&
       /^order:[a-f0-9]{64}$/.test(shop.browserProfile.profileId)
     );
   return (
