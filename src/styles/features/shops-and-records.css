@@ -1,0 +1,650 @@
+/* ==========================================================================
+   全站统一页头卡片：每个页面顶部的标题、说明与主操作收拢为一张清爽白底卡片
+   ========================================================================== */
+.page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  margin: 0 0 16px;
+  padding: 18px 24px;
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.page-heading > div:first-child {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.page-heading h1,
+.collection-heading h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.page-heading p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.settings .page-heading {
+  margin-bottom: 0;
+}
+
+.collection-format {
+  background: #f8f8fa;
+  border-color: var(--rule-soft);
+}
+
+/* ==========================================================================
+   店铺管理页重构：紧凑平台栏、行内一键登录核对、编号绑定徽章、精简底栏
+   ========================================================================== */
+.platform-workspace {
+  align-items: start;
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+
+.platform-entry-copy small {
+  white-space: nowrap;
+}
+
+.account-table {
+  table-layout: auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.account-table th,
+.account-table td {
+  width: auto;
+}
+
+.account-table th:last-child,
+.account-table td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.platform-panel {
+  padding: 16px;
+  min-height: 0;
+}
+
+.platform-panel h2 {
+  margin: 0 0 12px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.platform-entry {
+  width: 100%;
+  padding: 10px 12px;
+  gap: 10px;
+}
+
+.platform-entry-copy {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.platform-entry-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--l2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.platform-entry.active .platform-entry-count {
+  background: #ffffff;
+  color: var(--brand-press);
+}
+
+.account-panel {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.account-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.account-panel-title h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.account-panel-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.account-search {
+  width: 220px;
+}
+
+.account-inline-note {
+  margin: 12px 20px 0;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+}
+
+.account-table th:first-child,
+.account-table td:first-child {
+  width: auto !important;
+  min-width: 180px;
+  padding-left: 20px;
+}
+
+.shop-unbound-tag,
+.shop-bound-id {
+  white-space: nowrap;
+}
+
+.account-table th:last-child,
+.account-table td:last-child {
+  padding-right: 20px;
+}
+
+.shop-name-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.shop-name-button {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.shop-id-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shop-bound-id {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f4f4f5;
+  color: var(--ink-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.shop-unbound-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--amber-bg);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.saved-credential {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.saved-credential.is-ready {
+  background: var(--green-bg);
+  color: var(--ok);
+}
+
+.saved-credential.is-missing {
+  background: var(--amber-bg);
+  color: var(--warn);
+}
+
+.shop-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.button.danger-btn {
+  color: var(--ink-2);
+}
+
+.button.danger-btn:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: var(--bad);
+}
+
+.button.ghost.danger-ghost:hover:not(:disabled) {
+  background: #fef2f2;
+  color: var(--bad);
+}
+
+/* ==========================================================================
+   执行记录页重构：统一白底主卡片、多维筛选与搜索、商品缩略图、真实按钮操作
+   ========================================================================== */
+.records-card {
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.records-card-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.records-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.records-search {
+  width: 220px;
+}
+
+.records-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 20px;
+  background: #fafbfc;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.records-subbar .records-select-all {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.records-subbar .records-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.records-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.record-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rule-soft);
+  border-left: 3px solid transparent;
+  transition: background-color 120ms var(--ease);
+}
+
+.record-item:last-child {
+  border-bottom: 0;
+}
+
+.record-item:hover {
+  background: var(--row-hover);
+}
+
+.record-item.is-selected {
+  background: var(--brand-soft);
+}
+
+.record-item.is-error {
+  border-left-color: #f87171;
+}
+
+.record-item .record-checkbox {
+  margin-top: 14px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--brand);
+}
+
+.record-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule);
+  background: #f5f5f6;
+  color: var(--ink-3);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: none;
+}
+
+.record-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.record-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.record-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.record-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.record-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.record-shop {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.record-sep {
+  color: #d4d4d8;
+}
+
+.record-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.record-result {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.record-result code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.record-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 6px;
+}
+
+.record-details:empty {
+  display: none;
+}
+
+.record-details details {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.record-details summary {
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.record-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+  margin-top: 2px;
+}
+
+/* 店铺管理极简更多按钮 + 浮层菜单 + 自定义删除确认弹窗 */
+.button.icon-row-btn {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+}
+
+.shop-more-menu {
+  min-width: 144px;
+}
+
+.popover-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rule-soft);
+}
+
+.platform-popover-item.danger {
+  color: var(--bad);
+}
+
+.platform-popover-item.danger:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.button.danger-primary {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #ffffff;
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.button.danger-primary:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.confirm-delete-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.confirm-delete-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid #fecaca;
+  border-radius: var(--radius-lg);
+  background: #fef2f2;
+}
+
+.confirm-delete-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: #fee2e2;
+  color: var(--bad);
+  flex: none;
+}
+
+.confirm-delete-banner strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.confirm-delete-banner p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.confirm-delete-banner code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   全局消灭「超链接风」操作按钮：所有 .text-button 升级为紧凑实体按钮
+   （仅设置页「项目仓库」真实网址保留链接样式）
+   ========================================================================== */
+.text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--l1);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease),
+    border-color 140ms var(--ease),
+    color 140ms var(--ease),
+    transform 100ms var(--ease);
+}
+
+.text-button:hover:not(:disabled) {
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.text-button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.text-button:disabled {
+  background: #f4f4f5;
+  border-color: #e4e4e7;
+  color: #8c8c96;
+  cursor: default;
+}
+
+.text-button.danger,
+.text-button.danger-link {
+  margin-left: 0;
+  color: var(--ink-2);
+}
+
+.text-button.danger:hover:not(:disabled),
+.text-button.danger-link:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: var(--bad);
+}
+
+.row-actions,
+.collection-row-actions {
+  gap: 6px;
+}
+
+.collection-batch-bar.is-active .text-button {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.collection-batch-bar.is-active .text-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+}
+
+/* 仅真实外部仓库链接保留超链接形态 */
+.about-repository .text-button {
+  height: auto;
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font-weight: 400;
+}
+
+.about-repository .text-button:hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  color: var(--brand-press);
+  text-decoration: underline;
+}

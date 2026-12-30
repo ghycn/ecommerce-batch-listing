@@ -277,3 +277,14 @@ test('登录页地址与工作台地址都是该平台后台的合法入口', ()
     /returnUrl=https%3A%2F%2Fmyseller\.taobao\.com%2Fhome\.htm/,
   );
 });
+
+test('采集窗口新开工作台时等待店名渲染，不会重新登录', async () => {
+  const f = fixture(signedIn([], []), {
+    beforeCheck(state, i) {
+      if (i === 2) Object.assign(state, signedIn());
+    },
+  });
+  await f.login.run({ ...shop, browserProfile: { provider: 'order-collector' } }, 'check');
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.decrypts(), 0);
+});

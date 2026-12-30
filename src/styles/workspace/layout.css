@@ -1,0 +1,775 @@
+/* 工作台布局与色彩变量 */
+
+:root {
+  /* 层级表面 */
+  --l0: #f5f6f8;
+  --l1: #ffffff;
+  --l2: #eef1f5;
+  --row-hover: #f7f9fa;
+  --rule: #dfe4ea;
+  --rule-soft: #eceff3;
+  /* 墨色三级角色 */
+  --ink: #161a21;
+  --ink-2: #4f5968;
+  --ink-3: #7c8696;
+  /* 统一品牌色：松石绿 */
+  --brand: #24705f;
+  --brand-press: #1a5749;
+  --brand-soft: #ebf4f1;
+  --brand-tint: #d8ebe4;
+  --brand-border: #b6d8cd;
+  --primary: #24705f;
+  --primary-hover: #1a5749;
+  --soft: #ebf4f1;
+  --line: #dfe4ea;
+  --muted: #5f6978;
+  /* 语义状态色 */
+  --ok: #216e4e;
+  --warn: #8a560f;
+  --bad: #b93232;
+  /* 尺寸与动效 */
+  --row: 44px;
+  --ctl: 34px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-modal: 14px;
+  --space: 24px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-sm: 0 1px 2px rgba(22, 26, 33, 0.04);
+  --shadow-modal: 0 20px 56px rgba(15, 23, 36, 0.16), 0 2px 8px rgba(15, 23, 36, 0.06);
+}
+
+body {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--l0);
+}
+
+.app {
+  background: var(--l0);
+}
+
+/* 侧栏 */
+.sidebar {
+  width: 240px;
+  background: var(--l1);
+  border-right: 1px solid var(--rule);
+}
+.brand {
+  padding: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.brand-mark {
+  width: 32px;
+  height: 32px;
+}
+.brand strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.brand div > span {
+  font-size: 11px;
+  color: var(--ink-3);
+  letter-spacing: 0;
+}
+.workspace-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+  letter-spacing: 0;
+  padding: 16px 16px 8px;
+  margin: 0;
+}
+.nav-item {
+  height: 36px;
+  padding: 0 12px;
+  margin: 0 8px 2px;
+  gap: 10px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  color: var(--ink-2);
+  background: transparent;
+}
+.nav-item svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+.nav-item:hover {
+  background: var(--l2);
+  color: var(--ink);
+}
+.nav-item.active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--brand);
+}
+.nav-item.active svg {
+  color: var(--brand);
+}
+.nav-count {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--l2);
+  color: var(--ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.nav-item.active .nav-count {
+  background: #fff;
+  color: var(--brand);
+}
+.sidebar-bottom {
+  border-top: 1px solid var(--rule);
+  padding: 8px;
+}
+.sidebar-link {
+  height: 32px;
+  padding: 0 8px;
+  gap: 8px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.sidebar-link:hover {
+  background: var(--l2);
+}
+.local-status {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.local-status .dot {
+  width: 6px;
+  height: 6px;
+}
+
+/* 顶部工具栏 */
+.topbar {
+  height: 40px;
+  padding: 0 16px;
+  background: var(--l1);
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.topbar strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.draft-mode {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--l1);
+  color: var(--ink-2);
+  font-size: 11px;
+  gap: 4px;
+}
+
+/* 主工作区 */
+main {
+  padding: 16px 24px 24px;
+}
+.page-heading {
+  margin-bottom: 16px;
+  align-items: flex-start;
+}
+.page-heading h1 {
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.page-heading p {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 步骤进度 */
+.steps {
+  gap: 16px;
+  margin: 0 0 24px;
+  align-items: center;
+}
+.steps li {
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.steps li > span {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--rule);
+  background: var(--l1);
+  color: var(--ink-3);
+  font-size: 11px;
+  border-radius: 50%;
+}
+.steps .current {
+  color: var(--brand);
+  font-weight: 600;
+}
+.steps .current > span {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.steps .step-line {
+  height: 1px;
+  background: var(--rule);
+  margin-left: 0;
+}
+
+/* 执行状态栏 */
+.execution-banner {
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+.execution-banner strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.execution-banner p {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* 导入区域 */
+.import-panel {
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: none;
+}
+.import-header {
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.import-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.import-header p {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.import-symbol {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: var(--l2);
+  color: var(--ink-2);
+}
+.import-options {
+  gap: 8px;
+}
+.import-option {
+  min-height: 64px;
+  padding: 12px 16px;
+  gap: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--l1);
+}
+.import-option:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.import-option strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.import-option div > span {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.import-option > svg {
+  color: var(--ink-3);
+}
+.file-symbol {
+  width: 24px;
+  height: 24px;
+  color: var(--ink-2);
+}
+.import-bottom {
+  margin-top: 12px;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 按钮状态 */
+.button {
+  height: var(--ctl);
+  min-height: var(--ctl);
+  padding: 0 12px;
+  gap: 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--l1);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 400;
+}
+.button:hover {
+  background: var(--l2);
+}
+.button.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+.button.primary:hover {
+  background: var(--brand-press);
+  border-color: var(--brand-press);
+}
+.button:disabled {
+  background: var(--l2);
+  border-color: var(--rule);
+  color: var(--ink-3);
+}
+.icon-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ink-2);
+}
+.icon-button:hover {
+  background: var(--l2);
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+/* 资料表格 */
+.library {
+  margin-top: 24px;
+}
+.library-heading {
+  margin-bottom: 12px;
+  align-items: flex-end;
+}
+.library-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.library-heading h2 svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+.library-heading p {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.count-pill {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--l1);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  display: inline-grid;
+  place-items: center;
+}
+.search {
+  height: var(--ctl);
+  padding: 0 8px;
+  gap: 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--l1);
+  color: var(--ink-3);
+}
+.search input {
+  font-size: 14px;
+  color: var(--ink);
+}
+.search svg {
+  width: 16px;
+  height: 16px;
+}
+
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+thead th {
+  height: 32px;
+  padding: 0 16px;
+  background: var(--l2);
+  border-bottom: 1px solid var(--rule);
+  border-top: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+tbody td {
+  height: var(--row);
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 400;
+  vertical-align: middle;
+}
+tbody td strong,
+tbody td b {
+  color: var(--ink);
+  font-weight: 600;
+}
+tbody tr:hover td {
+  background: #f7f9fb;
+}
+tbody tr.selected td {
+  background: var(--brand-soft);
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+.products-table th:last-child,
+.products-table td:last-child {
+  text-align: right;
+}
+.products-table td:nth-child(2),
+.products-table td:nth-child(3) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 标签页 */
+.tabs {
+  border-bottom: 1px solid var(--rule);
+}
+.tabs button {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: var(--ink-3);
+  border-bottom: 2px solid transparent;
+}
+.tabs button.active {
+  color: var(--brand);
+  font-weight: 600;
+  border-bottom-color: var(--brand);
+}
+
+/* 批量处理操作条 */
+.batch-bar,
+.selection-bar {
+  background: var(--brand);
+  color: #fff;
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  font-size: 14px;
+}
+.batch-bar .button,
+.selection-bar .button {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #fff;
+}
+.batch-bar .button:hover,
+.selection-bar .button:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+/* 键盘焦点 */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* 对话框阴影 */
+.modal-panel,
+.dialog {
+  box-shadow: 0 16px 48px rgba(22, 24, 29, 0.18);
+}
+
+/* 批量操作文案 */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  min-height: 48px;
+}
+.batch-bar strong,
+.batch-bar span,
+.batch-bar div {
+  color: #fff;
+}
+.batch-bar strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.batch-bar span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.82);
+}
+.batch-bar .button {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
+  font-weight: 600;
+}
+.batch-bar .button:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* 批量操作的选中状态 */
+.batch-bar {
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 8px 16px;
+  color: var(--ink);
+}
+.batch-bar strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.batch-bar span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.batch-bar.active {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.batch-bar.active strong,
+.batch-bar.active span,
+.batch-bar.active div {
+  color: #fff;
+}
+.batch-bar.active span {
+  color: rgba(255, 255, 255, 0.82);
+}
+.batch-bar.active .button {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
+  font-weight: 600;
+}
+.batch-bar .button:disabled,
+.batch-bar.active .button:disabled {
+  background: var(--l2);
+  border-color: var(--rule);
+  color: var(--ink-3);
+}
+.batch-bar.active .button:disabled {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* 表单与弹窗控件 */
+.modal input:not([type='checkbox']):not([type='radio']),
+.modal select,
+.modal textarea,
+.field-grid input,
+.field-grid select,
+.field-grid textarea {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+.modal textarea,
+.field-grid textarea {
+  height: auto;
+  min-height: 64px;
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+.modal input:focus-visible,
+.modal select:focus-visible,
+.field-grid input:focus-visible,
+.field-grid select:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+  border-color: var(--brand);
+}
+.field-grid {
+  gap: 16px 24px;
+}
+.field-grid label {
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.sku-grid {
+  min-width: 1060px;
+}
+.sku-grid th {
+  height: 32px;
+  padding: 0 8px;
+  background: var(--l2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--rule);
+}
+.sku-grid td {
+  padding: 8px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+.sku-grid input,
+.sku-grid select {
+  height: 30px;
+  min-width: 0;
+  width: 100%;
+  font-size: 12px;
+}
+.sku-grid select {
+  padding: 0 4px;
+}
+.editor-tabs {
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+}
+.editor-tab {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+/* 规格表格列宽与行高 */
+.sku-grid {
+  min-width: 1120px;
+}
+.sku-grid th:nth-child(3) {
+  width: 26%;
+}
+.sku-grid th:nth-child(4) {
+  width: 12%;
+}
+.sku-grid th:nth-child(5),
+.sku-grid th:nth-child(6) {
+  width: 10%;
+}
+.sku-grid th:nth-child(7) {
+  width: 8%;
+}
+.sku-grid .sku-row-number {
+  text-align: center;
+}
+.sku-grid .sku-preview img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.sku-grid input::placeholder {
+  color: var(--ink-3);
+}
+
+/* 到店安装 */
+.install-block {
+  margin-top: 12px;
+  padding: 16px;
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+
+.install-block .field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+
+.install-block .field-grid label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.install-block .field-grid select,
+.install-block .field-grid input {
+  width: 100%;
+  max-width: none;
+}
+
+.install-block .install-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.install-foot .quiet-note {
+  margin: 0;
+  max-width: 66ch;
+}
+
+.install-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--l2);
+  border-style: dashed;
+}
+
+.install-copy > strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.install-empty .quiet-note {
+  margin: 4px 0 0;
+  max-width: 62ch;
+}

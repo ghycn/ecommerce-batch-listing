@@ -279,3 +279,26 @@ test('只返回 SKU 数量不等于 SKU 深核通过', async () => {
   await f.run();
   assert.equal(f.checks().find((c) => c.key === 'sku_detail').status, 'not_checked');
 });
+
+test('抖店素材换域名仍读回同一张图，其他域名和错误的图片顺序不能放行', async () => {
+  const url = (n, id) =>
+    `https://p${n}-aio.ecombdimg.com/obj/ecom-shop-material/jpeg_m_${id}_sx_123_www800-800`;
+  const main = [url(3, 'a'), url(6, 'b')];
+  const item = { ...product(), main, detail: [url(3, 'd')] };
+  const check = (pics) =>
+    fixture({
+      product: item,
+      required: ['pic', 'description'],
+      model: {
+        ...model(),
+        pic: { value: pics.map((url) => ({ url })) },
+        description: { value: '<img src="' + url(6, 'd') + '">' },
+      },
+    }).run();
+  await check([url(6, 'a'), url(3, 'b')]);
+  await assert.rejects(check([url(6, 'b'), url(3, 'a')]), /主图数量/);
+  await assert.rejects(
+    check([url(6, 'a').replace('ecombdimg.com', 'example.org'), url(3, 'b')]),
+    /主图数量/,
+  );
+});

@@ -26,7 +26,11 @@ export const taskStatusLabel = (task: Task) =>
           prepared: '等待执行',
           running: '正在执行',
           awaiting_user: '需要处理',
-          succeeded: '草稿已保存',
+          succeeded: task.webWarehouseOnly
+            ? task.platform === 'jd'
+              ? '已放入待售'
+              : '已入仓'
+            : '草稿已保存',
           failed: '执行失败',
           uncertain: '保存结果待核对',
         } as const
@@ -109,12 +113,21 @@ export function executionTimeline(task: Task): TimelineItem[] {
   const order: string[] = [];
   const byKey = new Map<string, TimelineItem>();
   for (const timing of task.timings || []) {
-    const key = String(timing.step || timing.name || '').trim();
+    const stage = String(timing.step || timing.name || '').trim();
+    const action = String(timing.name || '').trim();
+    const key = action && action !== stage ? stage + ':' + action : stage;
     if (!key) continue;
     if (!byKey.has(key)) order.push(key);
     byKey.set(key, {
       key,
-      label: STEP_LABEL[key] || key,
+      label:
+        task.webWarehouseOnly && stage === 'save'
+          ? task.platform === 'jd'
+            ? '提交到京麦待售'
+            : '提交到千牛仓库'
+          : task.webWarehouseOnly && stage === 'draft_list'
+            ? '核对商品状态'
+            : STEP_LABEL[action] || action || STEP_LABEL[stage] || stage,
       state: timing.status,
       attempt: timing.attempt || 1,
       startedAt: timing.startedAt,
@@ -122,4 +135,20 @@ export function executionTimeline(task: Task): TimelineItem[] {
     });
   }
   return order.map((key) => byKey.get(key)!);
+}
+
+// 耗时只累计记录过的步骤。重试中断、等待人工和任务排队不计入一次保存动作。
+export function draftElapsed(task: Task) {
+  let stepsMs = 0,
+    saveMs = 0,
+    verifyMs = 0;
+  for (const timing of task.timings || []) {
+    const ms = timing.durationMs;
+    if (ms === undefined || !Number.isFinite(ms) || ms < 0) continue;
+    stepsMs += ms;
+    const step = timing.step || timing.name;
+    if (step === 'save') saveMs += ms;
+    if (step === 'draft_list' || step === 'saved_fields') verifyMs += ms;
+  }
+  return { attemptMs: task.runElapsedMs, saveMs, verifyMs, stepsMs };
 }

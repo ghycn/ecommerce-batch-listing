@@ -21,6 +21,24 @@ import type { PageFacts, PageRecovery, RecoveryResult } from '../agent-service';
 import type { CategoryAttributeAgent } from '../category-attribute-agent';
 import type { VerifiedIdentity } from './registry';
 
+type JdTab = { tabId: number; targetId?: string; openerId?: string; url: string };
+const tabKey = (tab: JdTab) => tab.targetId ?? tab.tabId;
+
+// 只允许京麦自己的草稿编辑地址，不能将页面返回的其他链接交给桥接导航。
+function draftIdFor(raw?: string) {
+  const normalized = normalizeJdPublishUrl(raw);
+  if (!normalized) return '';
+  const url = new URL(normalized);
+  const ids = url.searchParams.getAll('draftId');
+  return url.origin === 'https://wares-jdm.jd.com' &&
+    ['/newPublish/', '/popPublish/'].includes(url.pathname) &&
+    !['productId', 'wareId'].some((k) => url.searchParams.has(k)) &&
+    ids.length === 1 &&
+    /^\d+$/.test(ids[0])
+    ? ids[0]
+    : '';
+}
+
 const stages: Record<string, TaskStep> = {
   连接浏览器并打开京麦后台: 'connect',
   复用已连接浏览器: 'connect',
@@ -33,14 +51,16 @@ const stages: Record<string, TaskStep> = {
 };
 
 export class JdAdapter {
-  private bridge = new BrowserBridge(JD_WORKBENCH, JD_TRUSTED_ORIGINS);
+  private bridge: BrowserBridge;
   private context!: ExecutionContext;
   private task!: Task;
   constructor(
     private directory: string,
     private decrypt: (shop: Shop) => Promise<string>,
     private categoryAgent?: CategoryAttributeAgent,
-  ) {}
+  ) {
+    this.bridge = new BrowserBridge(JD_WORKBENCH, JD_TRUSTED_ORIGINS, directory);
+  }
 
   private guard() {
     this.context.guard();
@@ -111,11 +131,13 @@ export class JdAdapter {
       guard: () => this.guard(),
       check: (key, status, message) => this.setCheck(key, status, message),
       categoryAgent: this.categoryAgent,
+      categoryRoute: this.context.categoryRoute,
+      locateField: this.context.locateJdField,
     };
   }
 
-  private async readWaiting(t: Task, expectedId?: string) {
-    await this.bridge.navigate(JD_WAITING_LIST);
+  private async readWaiting(t: Task, expectedId?: string, justSaved = false) {
+    await this.bridge.navigate(JD_WAITING_LIST, { leaveSaved: justSaved });
     const product = t.productSnapshot;
     return this.bridge.wait(
       async () => {
@@ -143,27 +165,19 @@ export class JdAdapter {
     );
   }
 
-  private async readDraft(t: Task, expectedId?: string) {
+  private async readDraft(t: Task, expectedId?: string, justSaved = false) {
     const product = t.productSnapshot;
     const saved = normalizeJdPublishUrl(t.formUrl);
-    if (expectedId && saved && new URL(saved).searchParams.get('draftId') === expectedId) {
-      await this.bridge.navigate(saved);
+    if (expectedId && saved && draftIdFor(saved) === expectedId) {
+      await this.bridge.navigate(saved, { leaveSaved: justSaved });
     } else {
       if (!t.saveAttemptedAt)
         throw new ExecutionError('save_uncertain', '缺少京麦草稿保存时间，请人工核对', 'readback');
-      // 新建页保存成功后可能仍有离开确认，独立打开草稿箱以免卡住原页面。
-      await this.bridge.navigate(JD_DRAFT_LIST, { newTab: true });
-      const draftTabs = async () => {
-        const { tabs } = await this.bridge.call<{ tabs: Array<{ tabId: number; url: string }> }>(
-          'list_tabs',
-          {},
-        );
-        return tabs.filter((tab) =>
-          tab.url?.startsWith('https://wares-jdm.jd.com/popPublish/?draftId='),
-        );
-      };
-      const existingTabs = new Set((await draftTabs()).map((tab) => tab.tabId));
-      // 京麦通过 window.open 打开草稿。只有已定位的「编辑」使用用户手势，普通 eval 会被拦截。
+      await this.bridge.navigate(JD_DRAFT_LIST, { leaveSaved: justSaved });
+      const listTabs = async () => (await this.bridge.call<{ tabs: JdTab[] }>('list_tabs')).tabs;
+      const listingId = this.bridge.workTargetId;
+      const existing = new Set((await listTabs()).map(tabKey));
+      // 仅匹配本次保存的唯一一行，优先取回编辑地址并在原标签页打开。
       const expression = `(${openJdDraftRow.toString()})(${JSON.stringify(product.title.trim())},${JSON.stringify(t.saveAttemptedAt)},${JSON.stringify(product.brand?.trim() || '')})`;
       const opened = await this.bridge.wait(
         async () => {
@@ -187,17 +201,51 @@ export class JdAdapter {
           '本次保存时间内有多条同名草稿，请人工核对',
           'readback',
         );
-      await this.bridge.wait(
-        async () => {
-          const fresh = (await draftTabs()).filter((tab) => !existingTabs.has(tab.tabId));
-          if (fresh.length !== 1) return false;
-          const id = new URL(fresh[0].url).searchParams.get('draftId');
-          if (!id || !/^\d+$/.test(id) || (expectedId && expectedId !== id)) return false;
-          return this.bridge.focusTab(fresh[0].url);
-        },
-        12000,
-        '京麦未打开草稿编辑页，请核对原草稿',
-      );
+      if (opened === 'invalid')
+        throw new ExecutionError(
+          'save_uncertain',
+          '京麦草稿编辑地址不明确，请核对原草稿',
+          'readback',
+        );
+      const matches = (url: string) => {
+        const id = draftIdFor(url);
+        return !!id && (!expectedId || id === expectedId);
+      };
+      if (typeof opened === 'object') {
+        if (!matches(opened.draftUrl))
+          throw new ExecutionError(
+            'save_uncertain',
+            '京麦草稿编号或地址与保存结果不一致',
+            'readback',
+          );
+        await this.bridge.navigate(opened.draftUrl);
+      } else {
+        // 部分页面会在异步回调里开子页。只接收本次工作页产生的、编号匹配的唯一新页。
+        await this.bridge.wait(
+          async () => {
+            const tabs = await listTabs();
+            if (listingId && tabs.some((tab) => tab.targetId === listingId && matches(tab.url)))
+              return true;
+            const fresh = tabs.filter(
+              (tab) =>
+                !existing.has(tabKey(tab)) &&
+                matches(tab.url) &&
+                (!listingId || tab.openerId === listingId),
+            );
+            if (fresh.length !== 1) return false;
+            const { targetId, url } = fresh[0];
+            if (listingId) {
+              if (!targetId || listingId !== this.bridge.workTargetId) return false;
+              return this.bridge.adoptWorkPopup({ targetId, url }, JD_DRAFT_LIST);
+            }
+            // 扩展不提供 CDP 页面编号；同址有歧义时不借用已打开的页面。
+            if (tabs.filter((tab) => tab.url === url).length !== 1) return false;
+            return this.bridge.focusTab(url);
+          },
+          12000,
+          '京麦未打开草稿编辑页，请核对原草稿',
+        );
+      }
     }
     const facts = await this.bridge.wait(
       async () => {
@@ -230,14 +278,15 @@ export class JdAdapter {
         '京麦草稿编号、标题或货号与本次任务不一致，请人工核对',
         'readback',
       );
-    if (product.category) {
-      const expected = jdCategorySegments(product.category);
+    const category = t.categoryMatch?.path || product.category;
+    if (category) {
+      const expected = jdCategorySegments(category);
       const actual = jdCategorySegments(facts.category);
       this.check(
         'category',
         expected.length > 0 &&
           expected.every((v, i) => actual[actual.length - expected.length + i] === v),
-        `京麦草稿类目「${facts.category}」，资料类目「${product.category}」`,
+        `京麦草稿类目「${facts.category}」，资料类目「${category}」`,
       );
     }
     if (product.brand)
@@ -246,6 +295,23 @@ export class JdAdapter {
         facts.brand === product.brand.trim(),
         `京麦草稿品牌「${facts.brand}」，资料品牌「${product.brand}」`,
       );
+    if (t.draftAttributes?.length) {
+      const matched = await this.bridge.eval<boolean>(`((wanted)=>{
+        const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility==='visible';
+        const roots=[...document.querySelectorAll('.jd-form-item,.el-form-item,.ant-form-item,.jad-form-item,[class*="attr-item"],[class*="prop-item"]')].filter(visible);
+        return wanted.every(attr=>{
+          const matches=roots.filter(root=>root.querySelector('label,.el-form-item__label,.ant-form-item-label,[class*="label"]')?.innerText.replace(/[*:：]+/g,'').trim()===attr.name);
+          if(matches.length!==1)return false;
+          const nodes=[...matches[0].querySelectorAll('input,textarea,.jd-select__selected-item,.el-select__selected-item,.ant-select-selection-item')].filter(visible);
+          return nodes.some(e=>String(e.value||e.innerText||'').trim()===attr.value);
+        });
+      })(${JSON.stringify(t.draftAttributes)})`);
+      this.check(
+        'attributes',
+        matched,
+        '京麦草稿类目属性' + (matched ? '逐项核对一致' : '读回不一致'),
+      );
+    }
     this.patch(t, { goodsId: facts.id, formUrl: facts.formUrl }, `已定位京麦草稿 ${facts.id}`);
     await new JdPublish(this.publishDeps()).verifyListing(
       buildJdSkuPlan(product),
@@ -268,9 +334,11 @@ export class JdAdapter {
   }
 
   /** 已提交过的任务只做读回，绝不重复提交。 */
-  private async readback(t: Task, expectedId?: string) {
+  private async readback(t: Task, expectedId?: string, justSaved = false) {
     const draft = jdListingSettings(t.productSnapshot).shelfTime === '保存草稿';
-    const row = draft ? await this.readDraft(t, expectedId) : await this.readWaiting(t, expectedId);
+    const row = draft
+      ? await this.readDraft(t, expectedId, justSaved)
+      : await this.readWaiting(t, expectedId, justSaved);
     const goodsId = row.id;
     this.patch(
       t,
@@ -313,7 +381,9 @@ export class JdAdapter {
           if (typeof host === 'string' && /(^|\.)jd\.com$/.test(host)) return;
         } catch {}
       }
-      await this.bridge.connect(shop.browserProfile);
+      await this.bridge.connect(shop.browserProfile, {
+        retryUrl: (t.attempt ?? 1) > 1 && !t.saveAttemptedAt && !t.goodsId ? t.formUrl : undefined,
+      });
     });
     await this.timed(t, '登录与核对店铺', async () => {
       await new JdLogin(
@@ -355,7 +425,8 @@ export class JdAdapter {
 
     const publish = new JdPublish(this.publishDeps());
     const saved = await publish.run(t, shop);
-    await this.timed(t, '读回京东商品', async () => await this.readback(t, saved.goodsId));
+    await this.timed(t, '读回京东商品', async () => await this.readback(t, saved.goodsId, true));
+    if (t.webDraftOnly && t.draftAttributes?.length) publish.confirmDraftAttributes();
   }
 
   /** 只读诊断：任务已绑定商品且当前页是该商品编辑页时回读表单事实。 */

@@ -14,7 +14,15 @@ const js = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
 }).outputText;
 const mod = { exports: {} };
-vm.runInThisContext(`(function(require, module, exports) { ${js}\n})`)(require, mod, mod.exports);
+// 内存编译的站点脚本需要和其编译产物一样，从同级目录解析已编译的依赖。
+const requireSite = require('node:module').createRequire(
+  path.join(__dirname, '../dist-electron/electron/platforms/douyin-site-save.js'),
+);
+vm.runInThisContext(`(function(require, module, exports) { ${js}\n})`)(
+  requireSite,
+  mod,
+  mod.exports,
+);
 const { runSiteSave } = mod.exports;
 
 function fixture(options = {}) {

@@ -19,6 +19,16 @@ export class ExecutionError extends Error {
   }
 }
 export interface ExecutionContext {
+  ensureTaobaoRoom?: (bridge: import('./browser-bridge').BrowserBridge) => Promise<void>;
+  categoryRoute?: import('./category-routing').CategoryRoute;
+  locateTaobaoField?: (
+    field: 'title' | 'outerId',
+    bridge: import('./browser-bridge').BrowserBridge,
+  ) => Promise<boolean>;
+  locateJdField?: (
+    field: 'title' | 'outerId',
+    bridge: import('./browser-bridge').BrowserBridge,
+  ) => Promise<boolean>;
   patch(values: Partial<Task>, message?: string): void;
   step<T>(name: string, work: () => Promise<T>, step?: TaskStep): Promise<T>;
   guard(): void;

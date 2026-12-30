@@ -886,3 +886,121 @@ test('execute 品牌合法时会进入上传，证明 0 次来自预检而不是
   await assert.rejects(api.execute(task, shop, context()));
   assert.equal(uploads(), 1);
 });
+
+test('网页版旧表单走唯一草稿按钮，金额和零库存从资料初始化，未使用临时价格或直接保存重试', async () => {
+  const { douyinMatrix } = require('../dist-electron/electron/platforms/douyin-web-matrix');
+  const input = siteInput();
+  const matrix = douyinMatrix(
+    [
+      {
+        spec: '蓝',
+        options: [{ name: '颜色', value: '蓝' }],
+        single: '9.99',
+        group: '9.99',
+        stock: '0',
+      },
+    ],
+    '默认',
+    2,
+  );
+  const plan = {
+    shopId: '800',
+    leaf: '52',
+    title: goodDetail.name,
+    freight: '15',
+    main: ['https://example.test/main.png'],
+    detail: [],
+    props: {},
+    spec: matrix.spec,
+    rows: [{ price: '9.99', stock_info: { stock_num: 0 }, spec_detail_ids: matrix.ids[0] }],
+  };
+  input.model.spec_detail.value = plan.spec;
+  input.model.sku_detail.value = plan.rows;
+  input.imageUrls = plan.main;
+  input.webPlan = plan;
+  input.sale = { start_sale_type: '1' };
+  const events = [];
+  input.beforeEachSave = async () => events.push('identity');
+  input.beforeSave = () => events.push('intent');
+  const seed = [];
+  const actual = {
+    title: plan.title,
+    goods_category: { category_leaf_id: '52' },
+    category_properties: {},
+    start_sale_type: '1',
+    freight_id: '15',
+    pic: plan.main.map((url) => ({ url })),
+    description: '',
+    spec_detail: [],
+    sku_detail: [],
+    product_id: '',
+  };
+  const children = Object.fromEntries(
+    Object.entries(actual).map(([k, value]) => [
+      k,
+      {
+        value,
+        setValue(next) {
+          this.value = next;
+        },
+      },
+    ]),
+  );
+  children.spec_detail.setValue = function (next) {
+    next[0].spec_values[0].id = 'site-reordered';
+    this.value = next;
+  };
+  const ps = {
+    shopId: plan.shopId,
+    schemaForm: { children },
+    saveGoods: () => assert.fail('不得调用通用保存流程'),
+  };
+  const root = { __reactFiber$test: { memoizedProps: { publishStore: ps } } };
+  const button = (label) => ({
+    type: 'button',
+    getClientRects: () => [1],
+    innerText: label,
+    closest: () => null,
+    click() {
+      events.push(label);
+      children.product_id.value = pid;
+    },
+  });
+  const view = {
+    document: {
+      getElementById: () => root,
+      querySelectorAll: (selector) =>
+        selector === 'button'
+          ? [button('发布'), button('保存草稿')]
+          : selector.includes('dialog') && children.product_id.value
+            ? [{ getClientRects: () => [1], innerText: '保存成功，前往草稿箱' }]
+            : [],
+    },
+    window: {},
+    location: new URL('https://fxg.jinritemai.com/ffa/g/create'),
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    URL,
+  };
+  input.bridge.wait = async (check, ms, message) => {
+    const value = await check();
+    if (!value) throw Error(message);
+    return value;
+  };
+  const base = input.bridge.eval;
+  input.bridge.eval = async (script) => {
+    if (script.includes('__setNative(boxes[0]')) seed.push(script);
+    if (script.includes('ids: remapped.map') || script.includes('const values=Object.fromEntries'))
+      return vm.runInNewContext(script, view);
+    if (script.includes('const hit = [], miss = []'))
+      return { ok: true, hit: ['start_sale_type', 'title', 'pic'], miss: [] };
+    return base(script);
+  };
+  const saved = await runSiteSave(input);
+  assert.equal(saved.productId, pid);
+  assert.equal(children.sku_detail.value[0].spec_detail_ids[0], 'site-reordered');
+  assert.equal(children.sku_detail.value[0].stock_info.stock_num, 0);
+  assert.deepEqual(events, ['identity', 'identity', 'intent', '保存草稿']);
+  assert.equal(seed.length, 1);
+  assert.match(seed[0], /__setNative\(price, "9\.99"\)/);
+  assert.match(seed[0], /__setNative\(inp, "0"\)/);
+});

@@ -311,7 +311,7 @@ export class CopilotService {
     if (!client) {
       return {
         reply:
-          '当前还没有配置「Agent 模型」，配置后我就能帮你自动排查失败任务、探测新类目、按素材建品存草稿并导出专属 Excel。点击下方按钮去填写接口地址和 API Key（支持免费探测可用模型）。',
+          '当前还没有配置「Agent 模型」，配置后我就能帮你自动排查失败任务、探测新类目、按素材建品存草稿并导出专属 Excel。点击下方按钮，选择已登录的本机 CLI 或填写兼容 API 的连接信息。',
         toolLogs: [],
         actions: [{ kind: 'open_agent_settings', label: '前往配置 Agent 模型' }],
       };

@@ -1,0 +1,260 @@
+.shop-login-body {
+  max-height: 60dvh;
+  overflow: auto;
+}
+.shop-login-body > p {
+  margin: 0 0 20px;
+  line-height: 1.75;
+  color: var(--muted, #58657e);
+}
+.login-result {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: #fff8ed;
+  border: 1px solid #f1ddbb;
+  padding: 16px;
+  border-radius: 8px;
+  line-height: 1.65;
+}
+.login-result > svg {
+  flex: none;
+  margin-top: 4px;
+}
+.login-result.success {
+  background: #f0faf5;
+  border-color: #c8e7d5;
+  color: #256748;
+}
+.login-steps {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.login-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf0f5;
+}
+.login-steps li > svg {
+  color: var(--primary);
+  flex: none;
+}
+.login-steps small {
+  margin-left: auto;
+  color: #657087;
+  font-variant-numeric: tabular-nums;
+}
+.login-steps span {
+  flex: 1;
+}
+
+.browser-setup {
+  font-size: 13px;
+  line-height: 1.75;
+  scrollbar-gutter: stable;
+}
+.browser-connection-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 16px;
+  background: var(--amber-bg);
+  border-radius: 8px;
+  color: var(--amber);
+}
+.browser-connection-state > svg {
+  margin-top: 2px;
+}
+.browser-connection-state h3 {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.browser-connection-state p {
+  color: inherit;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.browser-connection-state small {
+  display: block;
+  font-size: 11px;
+  line-height: 1.7;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.browser-connection-state.connected {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.browser-install-guide {
+  margin-top: 24px;
+}
+.browser-install-guide > summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 500;
+  padding-block: 8px;
+}
+.browser-install-steps {
+  padding: 0;
+  list-style: none;
+  margin: 16px 0 0;
+  display: grid;
+  gap: 24px;
+}
+.browser-install-steps > li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.browser-install-steps > li > div {
+  min-width: 0;
+  flex: 1;
+}
+.browser-step-number {
+  width: 25px;
+  height: 25px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 1px;
+}
+.browser-install-steps h3 {
+  font-size: 13px;
+  line-height: 1.8;
+}
+.browser-install-steps p {
+  font-size: 12px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.browser-install-steps .button {
+  margin-top: 12px;
+  font-size: 12px;
+  min-height: 38px;
+}
+.browser-extension-pages {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.browser-install-path {
+  padding: 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sidebar);
+  line-height: 1.75;
+}
+.browser-install-path > span {
+  display: block;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.browser-install-path > small {
+  display: block;
+  font-size: 11px;
+  margin-top: 8px;
+}
+.browser-install-steps .browser-install-tip {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.browser-address {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.browser-address code {
+  font-size: 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 160px;
+}
+.browser-address .button {
+  margin: 0;
+  flex: none;
+  padding: 8px 12px;
+  min-height: 34px;
+}
+.browser-guide-links {
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  padding-top: 16px;
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.browser-setup .error-message {
+  margin-top: 16px;
+  margin-bottom: 0;
+}
+.browser-setup-feedback {
+  color: var(--green);
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.records-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0 12px;
+}
+.records-toolbar .filters {
+  margin: 0;
+}
+.records-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.records-hint {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.records-select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin: 16px 0 12px;
+  color: var(--muted);
+}
+.record-checkbox {
+  flex-shrink: 0;
+  margin: 12px 0 0;
+}
+.records-empty {
+  min-height: 240px;
+  gap: 12px;
+}
+.records-empty > svg {
+  color: var(--muted);
+}
+.task-meta .button,
+.task-meta .text-button {
+  justify-content: center;
+  gap: 4px;
+}

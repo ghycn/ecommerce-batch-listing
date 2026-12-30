@@ -17,6 +17,17 @@ const call = async (name: string, value?: unknown) => {
 const api: DesktopApi = {
   collectProductLink: (input) => call('links:collect', input),
   cancelProductLink: () => call('links:cancel'),
+  collectionBatchState: () => call('collection:batch-state'),
+  listCollectionBatch: (ids) => call('collection:batch-list', ids),
+  exportCollectionBatch: (input) => call('collection:batch-export', input),
+  cancelCollectionBatch: (shopId) => call('collection:batch-cancel', shopId),
+  openCollectionBatchFolder: () => call('collection:batch-folder'),
+  onCollectionBatchChanged: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, state: Parameters<typeof listener>[0]) =>
+      listener(state);
+    ipcRenderer.on('collection:batch-changed', receive);
+    return () => ipcRenderer.removeListener('collection:batch-changed', receive);
+  },
   collectionState: () => call('collection:state'),
   collectShop: (id) => call('collection:list', id),
   exportShopGoods: (ids) => call('collection:export', ids),
@@ -127,6 +138,9 @@ const api: DesktopApi = {
   showDataFolder: () => call('workspace:folder'),
   clearTaskRecords: (ids) => call('tasks:clear-records', ids),
   restoreTaskRecords: (ids) => call('tasks:restore-records', ids),
+  pageScripts: () => call('agent:scripts'),
+  updatePageScript: (input) => call('agent:update-script', input),
+  agentClis: () => call('agent:clis'),
   agentConfig: () => call('agent:config'),
   saveAgentConfig: (input) => call('agent:save', input),
   testAgentConfig: (input) => call('agent:test', input),

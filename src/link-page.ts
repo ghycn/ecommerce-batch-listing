@@ -1,3 +1,4 @@
+import { readJdPublic, type JdGallery } from './jd-public';
 import type { LinkItem, SourcePlatform } from './product-links';
 const imageHosts: Record<SourcePlatform, string[]> = {
   jd: ['360buyimg.com', 'jdcdn.com', 'jd.com'],
@@ -42,14 +43,33 @@ export type PageProduct = Omit<
     options: { name: string; value: string }[];
     price: string;
     image?: string;
+    imageSource?: string;
+    priceSource?: string;
     sourceId?: string;
     sourceStock?: string;
   }[];
+  jdGallery?: JdGallery;
+  hasCategoryNavigation?: boolean;
   video?: string;
   blocked?: string;
 };
-// 在独立 JS 上下文内只读取商品页面公开展示的内容。保持函数自包含，供 Electron 序列化执行。
-export function readProductPage(doc: Document = document): PageProduct {
+// 只向页面注入固定的两个纯读取函数，不插入来自页面或用户的程序文本。
+export function productPageScript(allowPartial = false) {
+  return (
+    '(' +
+    readProductPage.toString() +
+    ')(document,' +
+    !!allowPartial +
+    ',(' +
+    readJdPublic.toString() +
+    '))'
+  );
+}
+export function readProductPage(
+  doc: Document = document,
+  allowPartial = false,
+  jdReader?: typeof readJdPublic,
+): PageProduct {
   const text = (v: unknown, max = 200) =>
     typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
   const price = (v: unknown) => {
@@ -100,8 +120,84 @@ export function readProductPage(doc: Document = document): PageProduct {
       notice,
     )
   )
-    return empty;
+    return {
+      ...empty,
+      blocked: '页面需要登录或验证，请在原平台正常完成，或导入已授权的商品资料包',
+    };
 
+  const warnings: string[] = [];
+  const currentId = (() => {
+    try {
+      const u = new URL(doc.location.href);
+      return u.searchParams.get('goods_id') || u.searchParams.get('id') || '';
+    } catch {
+      return '';
+    }
+  })();
+  const skuId = (v: unknown) =>
+    typeof v === 'number' && !Number.isSafeInteger(v) ? '' : String(v ?? '');
+  const productId = (v: Record<string, unknown>) =>
+    skuId(v.goods_id || v.goodsId || v.itemId || v.item_id);
+  const compatible = (v: Record<string, unknown>) => {
+    if (!currentId) return true;
+    if (productId(v) && productId(v) !== currentId) return false;
+    if (typeof v.url === 'string') {
+      try {
+        const url = new URL(v.url, doc.location.href);
+        const id = url.searchParams.get('goods_id') || url.searchParams.get('id');
+        if (id && id !== currentId) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  };
+  const breadcrumbPaths = new Set<string>();
+  const sameItem = (href: unknown) => {
+    if (!currentId || typeof href !== 'string' || !href) return false;
+    try {
+      const origin = new URL(doc.location.href),
+        target = new URL(href, origin);
+      const key = origin.searchParams.has('goods_id') ? 'goods_id' : 'id';
+      return (
+        !target.username &&
+        !target.password &&
+        target.origin === origin.origin &&
+        target.pathname === origin.pathname &&
+        target.searchParams.getAll(key).length === 1 &&
+        target.searchParams.get(key) === currentId
+      );
+    } catch {
+      return false;
+    }
+  };
+  const readCrumbs = (node: Record<string, unknown>) => {
+    if (!currentId || node['@type'] !== 'BreadcrumbList' || !Array.isArray(node.itemListElement))
+      return;
+    const rows = node.itemListElement;
+    if (
+      rows.length < 3 ||
+      rows.length > 10 ||
+      !rows.every((v, i) => Number(object(v).position) === i + 1)
+    )
+      return;
+    const last = object(rows.at(-1)),
+      item = object(last.item);
+    if (!sameItem(item['@id'] || item.url || last.item || last.url)) return;
+    const names = rows
+      .slice(0, -1)
+      .map((v) => text(object(v).name || object(object(v).item).name, 100));
+    if (/^(首页|淘宝网?|天猫|拼多多|全部分类)$/.test(names[0])) names.shift();
+    if (
+      names.length < 2 ||
+      names.some(
+        (v) =>
+          !v || v.length > 60 || /[<>]|https?:|推荐|首页|旗舰店|品牌馆|店铺|登录|^\d+$/.test(v),
+      )
+    )
+      return;
+    breadcrumbPaths.add(names.join(' > '));
+  };
   let product: Record<string, unknown> = {};
   for (const node of Array.from(doc.querySelectorAll('script[type="application/ld+json"]')).slice(
     0,
@@ -111,36 +207,37 @@ export function readProductPage(doc: Document = document): PageProduct {
     if (!json || json.length > 1024 * 1024) continue;
     try {
       const root = JSON.parse(json);
-      const found = [
+      const entries = [
         ...many(root),
         ...many(object(root)['@graph']),
         ...many(object(root).mainEntity),
-      ]
-        .map(object)
-        .find((entry) =>
+      ].map(object);
+      for (const entry of entries) readCrumbs(entry);
+      const found = entries.find(
+        (entry) =>
+          compatible(entry) &&
           many(entry['@type']).some((t) =>
             /^(?:https?:\/\/schema\.org\/)?Product(?:Group)?$/.test(String(t)),
           ),
-        );
-      if (found) {
-        product = found;
-        break;
-      }
+      );
+      if (found && (!Object.keys(product).length || sameItem(found.url))) product = found;
     } catch {
       /* 某些页面含有损坏的结构化数据，继续读取页面可见区域。 */
     }
   }
   // 仅解析页面内明确的商品 JSON 片段，不执行任何脚本文本。
-  const fields: Record<string, unknown> = {};
+  const chunks: { fields: Record<string, unknown>; bound: boolean }[] = [];
+  let otherGoods = false;
   for (const node of Array.from(doc.querySelectorAll('script:not([src])')).slice(0, 100)) {
     const raw = node.textContent || '';
     if (
       raw.length > 4_000_000 ||
-      !/(?:skuBase|skuCore|groupProps|goodsGallery|goodsName|goods_name|product_info|sku_list)/.test(
+      !/(?:skuBase|skuCore|groupProps|goodsGallery|goodsName|goods_name|product_info|sku_list|skuList|topGallery|top_gallery|detailGallery|detail_gallery|itemId)/.test(
         raw,
       )
     )
       continue;
+    const fields: Record<string, unknown> = {};
     for (const key of ['skuBase', 'skuCore', 'groupProps', 'item', 'goods', 'product_info']) {
       if (fields[key]) continue;
       const match = new RegExp('"' + key + '"\\s*:\\s*([\\[{])').exec(raw);
@@ -165,8 +262,59 @@ export function readProductPage(doc: Document = document): PageProduct {
         }
       }
     }
+    const entities = [fields.goods, fields.product_info, fields.item].filter(Boolean).map(object);
+    if (entities.some((v) => !compatible(v))) {
+      otherGoods = true;
+      continue;
+    }
+    chunks.push({ fields, bound: !!currentId && entities.some((v) => productId(v) === currentId) });
   }
-  const goods = object(fields.goods || fields.product_info || fields.item);
+  // 含推荐商品时只接受可绑定到当前编号的数据块，避免单独遗留的价格表混到另一件 SKU。
+  const fields: Record<string, unknown> = {};
+  for (const chunk of chunks.sort((a, b) => Number(b.bound) - Number(a.bound))) {
+    if (otherGoods && !chunk.bound) continue;
+    for (const [k, v] of Object.entries(chunk.fields)) {
+      if (!Object.hasOwn(fields, k)) fields[k] = v;
+    }
+  }
+  const entities = [fields.goods, fields.product_info, fields.item].filter(Boolean).map(object);
+  const goods = entities.find((v) => currentId && productId(v) === currentId) || entities[0] || {};
+  const pathOf = (raw: unknown) => {
+    const values = Array.isArray(raw)
+      ? raw.map((entry) =>
+          text(object(entry).name || object(entry).catName || object(entry).cat_name || entry, 80),
+        )
+      : text(raw, 380).split(/\s*(?:>+|＞|→|»|\|)\s*/);
+    if (
+      !values.length ||
+      values.length > 8 ||
+      values.some(
+        (v) =>
+          !v ||
+          v.length > 80 ||
+          /^[\d,;\s]+$|https?:|[<>]|未分类|未知|推荐|全部商品|默认分类/i.test(v),
+      )
+    )
+      return '';
+    return values.join(' > ');
+  };
+  const sourceCategory = [
+    goods.categoryPath,
+    goods.category_path,
+    goods.catNamePath,
+    goods.cat_name_path,
+    goods.categoryName,
+    goods.catName,
+    goods.cat_name,
+    goods.category_name,
+    product.category,
+    meta('product:category'),
+    breadcrumbPaths.size === 1 ? [...breadcrumbPaths][0] : '',
+  ]
+    .map(pathOf)
+    .find(Boolean);
+  const cid = String(goods.categoryId || goods.catId || goods.cat_id || goods.category_id || '');
+  const sourceCategoryId = /^[1-9]\d{0,19}$/.test(cid) ? cid : '';
   const attrs = new Map<string, string>();
   const attribute = (name: unknown, value: unknown) => {
     const k = text(name, 100),
@@ -183,9 +331,14 @@ export function readProductPage(doc: Document = document): PageProduct {
     for (const entries of Object.values(object(group)))
       for (const row of many(entries))
         for (const [k, v] of Object.entries(object(row))) attribute(k, v);
-  for (const entry of many(product.additionalProperty || goods.goodsProperty || goods.props)) {
+  for (const entry of many(
+    product.additionalProperty || goods.goodsProperty || goods.goods_property || goods.props,
+  )) {
     const o = object(entry);
-    attribute(o.name || o.key, o.value || o.val);
+    const values = many(o.values)
+      .map((v) => text(object(v).value || v, 120))
+      .filter(Boolean);
+    attribute(o.name || o.key, o.value || o.val || values.join('、'));
   }
   for (const el of Array.from(
     doc.querySelectorAll(
@@ -203,6 +356,12 @@ export function readProductPage(doc: Document = document): PageProduct {
       0,
       max * 2,
     )) {
+      if (
+        el.closest?.(
+          'aside,footer,[class*="recommend" i],[class*="related" i],[class*="advert" i],[class*="comment" i],[class*="review-" i]',
+        )
+      )
+        continue;
       let url =
         el.getAttribute('data-ks-lazyload') ||
         el.getAttribute('data-src') ||
@@ -219,28 +378,52 @@ export function readProductPage(doc: Document = document): PageProduct {
     }
     return list.slice(0, max);
   };
-  const main = [
-    ...new Set(
-      [
-        ...many(goods.images || goods.topGallery || goods.imgs || goods.pic).map((img) =>
-          text(object(img).url || img, 4096),
-        ),
-        ...many(product.image).map((img) =>
-          text(object(img).url || object(img).contentUrl || img, 4096),
-        ),
-        meta('og:image'),
-        meta('image'),
-        ...images(
-          '#spec-img, #spec-list img, .preview-list img, #J_ImgBooth, #J_UlThumb img, [class*="mainPic"] img, [class*="mainImg"] img, [class*="MainImage"] img, [class*="gallery"] img, [class*="Gallery"] img, [class*="swiper"] img, [class*="carousel"] img, [class*="goods-image"] img, [class*="product-image"] img',
-          12,
-        ),
-      ].filter(Boolean),
-    ),
-  ].slice(0, 12);
-  const detail = images(
-    '#detail-content img, #J-detail-content img, .ssd-module img, #description img, #J_DivItemDesc img, [class*="descV8"] img, [class*="detailContent"] img, [class*="detail-content"] img, [class*="goods-detail"] img, [class*="product-detail"] img, [class*="detailImg"] img, [class*="detail-img"] img',
-    20,
+  const galleryUrl = (value: unknown) => {
+    const img = object(value);
+    return text(
+      img.url || img.imageUrl || img.image_url || img.imgUrl || img.img_url || img.picUrl || value,
+      4096,
+    );
+  };
+  const sourceMain = many(
+    goods.images || goods.topGallery || goods.top_gallery || goods.imgs || goods.pic,
+  )
+    .map(galleryUrl)
+    .filter(Boolean);
+  const main =
+    sourceMain.length && currentId && productId(goods) === currentId
+      ? [...new Set(sourceMain)]
+      : [
+          ...new Set(
+            [
+              ...sourceMain,
+              ...many(product.image).map((img) =>
+                text(object(img).url || object(img).contentUrl || img, 4096),
+              ),
+              meta('og:image'),
+              meta('image'),
+              ...images(
+                '#spec-img, #spec-list img, .preview-list img, #J_ImgBooth, #J_UlThumb img, [class*="mainPic"] img, [class*="mainImg"] img, [class*="MainImage"] img, [class*="gallery"] img, [class*="Gallery"] img, [class*="swiper"] img, [class*="carousel"] img, [class*="goods-image"] img, [class*="product-image"] img',
+                61,
+              ),
+            ].filter(Boolean),
+          ),
+        ];
+  // 明确的详情相册顺序优先。懒加载 DOM 常只显示正在浏览的几张。
+  const gallery = many(
+    goods.detailGallery || goods.detail_gallery || goods.detailImages || goods.detail_images,
   );
+  const supplied = gallery.map(galleryUrl).filter(Boolean);
+  if (supplied.length !== gallery.length) warnings.push('来源详情图未能读取完整，请核对图片顺序');
+  const detail = supplied.length
+    ? [...new Set(supplied)]
+    : images(
+        '#detail-content img, #J-detail-content img, .ssd-module img, #description img, #J_DivItemDesc img, [class*="descV8"] img, [class*="detailContent"] img, [class*="detail-content"] img, [class*="goods-detail"] img, [class*="product-detail"] img, [class*="detailImg"] img, [class*="detail-img"] img',
+        61,
+      );
+  if (main.length > 60 || detail.length > 60) warnings.push('来源相册超过 60 张，请核对图片取舍');
+  if (!detail.length && !/\.jd\./i.test(doc.location?.hostname || ''))
+    warnings.push('未能读取详情图，请核对来源详情页');
   const titleText =
     text(product.name) ||
     text(meta('og:title')) ||
@@ -258,7 +441,7 @@ export function readProductPage(doc: Document = document): PageProduct {
       'h1',
     ]) ||
     (main.length ? title : '');
-  const name = (text(goods.title || goods.goodsName || goods.goods_name || goods.name) || titleText)
+  let name = (text(goods.title || goods.goodsName || goods.goods_name || goods.name) || titleText)
     .replace(/\s*[-–_|]\s*(?:淘宝网?|天猫.*|拼多多|抖音商城|抖音电商|抖音|京东.*)\s*$/, '')
     .trim();
   if (
@@ -267,8 +450,11 @@ export function readProductPage(doc: Document = document): PageProduct {
       name,
     ) ||
     /^https?:\/\//.test(name)
-  )
-    return empty;
+  ) {
+    // 仅供本机扩展补读标题时保留已取得的价格、规格和原图。验证页仍在上方退出。
+    if (!allowPartial) return empty;
+    name = '';
+  }
   const offerPrice = (v: unknown) => {
     const o = object(v);
     if (o.priceCurrency && o.priceCurrency !== 'CNY' && o.priceCurrency !== 'RMB') return '';
@@ -283,19 +469,28 @@ export function readProductPage(doc: Document = document): PageProduct {
     '[class*="goods-price"]',
     '[class*="priceValue"]',
   ]);
-  const amount =
+  const structuredPrice =
     (offers.length === 1 ? offerPrice(offers[0]) : '') ||
     price(meta('product:price:amount')) ||
-    price(meta('price')) ||
-    price(visiblePrice);
+    price(meta('price'));
+  const amount = structuredPrice || price(visiblePrice);
   const variants: PageProduct['variants'] = [];
-  const warnings: string[] = [];
   const seen = new Set<string>();
-  const add = (options: { name: string; value: string }[], amount: string, image?: string) => {
+  const add = (
+    options: { name: string; value: string }[],
+    amount: string,
+    image?: string,
+    sourceId?: string,
+  ) => {
     const key = JSON.stringify(options);
     if (!options.length || seen.has(key)) return;
     seen.add(key);
-    variants.push({ options, price: amount, ...(image ? { image } : {}) });
+    variants.push({
+      options,
+      price: amount,
+      ...(image ? { image } : {}),
+      ...(sourceId ? { sourceId } : {}),
+    });
   };
   const props = new Map<string, { name: string; value: string; image: string }>();
   for (const prop of many(object(fields.skuBase).props).map(object)) {
@@ -307,7 +502,7 @@ export function readProductPage(doc: Document = document): PageProduct {
       });
   }
   const skuInfo = object(object(fields.skuCore).sku2info);
-  const skuRows = object(fields.skuBase).skus || goods.skus || goods.sku_list;
+  const skuRows = object(fields.skuBase).skus || goods.skus || goods.sku_list || goods.skuList;
   for (const row of (Array.isArray(skuRows) ? skuRows.slice(0, 401) : []).map(object)) {
     const path = text(row.propPath)
       .split(';')
@@ -322,14 +517,56 @@ export function readProductPage(doc: Document = document): PageProduct {
             name: text(v.spec_key || v.specKey || v.name, 50),
             value: text(v.spec_value || v.specValue || v.value, 100),
           }));
-    if (!options.length || options.length > 2 || options.some((o) => !o.name || !o.value)) continue;
-    const sourceId = String(row.skuId || row.sku_id || '');
+    const sourceId = skuId(row.skuId || row.sku_id);
+    const hasNoSpecs = Array.isArray(row.specs) && row.specs.length === 0;
+    const baseProps = object(fields.skuBase).props;
+    const emptyPath = row.propPath === '' && Array.isArray(baseProps) && baseProps.length === 0;
+    const explicitSingle =
+      currentId &&
+      productId(goods) === currentId &&
+      Array.isArray(skuRows) &&
+      skuRows.length === 1 &&
+      /^[1-9]\d{0,24}$/.test(sourceId) &&
+      (hasNoSpecs || emptyPath) &&
+      !props.size &&
+      !doc.querySelector(
+        '[class*="skuItemWrapper"],.tb-prop,[class*="sku-group"],[class*="spec-group"],[class*="skuGroup"]',
+      );
+    if (
+      (!options.length && !explicitSingle) ||
+      options.length > 2 ||
+      options.some((o) => !o.name || !o.value)
+    )
+      continue;
+    if (!sourceId && (row.skuId || row.sku_id)) warnings.push('未能解析完整 SKU 编号，请核对组合');
     const info = object(skuInfo[sourceId]);
     const image =
       path.find((v) => v?.image)?.image || text(row.thumbUrl || row.thumb_url || row.image, 4096);
-    const amount = price(object(info.price).priceText || row.priceText || row.price_text);
-    variants.push({ options, price: amount, image, sourceId });
+    // 只接受明文元价或字段明确标注“分”的数值，不能按数值大小推算单位。
+    const prices = [
+      object(info.price).priceText,
+      row.priceText,
+      row.price_text,
+      row.groupPriceText,
+      row.group_price_text,
+    ]
+      .map(price)
+      .filter(Boolean);
+    const fen =
+      row.groupPriceFen ??
+      row.group_price_fen ??
+      row.priceInFen ??
+      row.price_in_fen ??
+      row.priceFen ??
+      row.price_fen;
+    if (/^\d{1,10}$/.test(String(fen)) && Number(fen) > 0)
+      prices.push((Number(fen) / 100).toFixed(2));
+    const conflict = new Set(prices.map(Number)).size > 1;
+    if (conflict) warnings.push('同一 SKU 的售价不一致，请核对活动价和原价');
+    variants.push({ options, price: conflict ? '' : prices[0] || '', image, sourceId });
   }
+  if (Array.isArray(skuRows) && skuRows.length > variants.length && skuRows.length > 1)
+    warnings.push('来源部分规格未能解析，请核对 SKU 数量和维度');
   const children = many(product.hasVariant);
   if (!variants.length)
     for (const row of children.length ? children : offers.length > 1 ? offers : []) {
@@ -344,6 +581,9 @@ export function readProductPage(doc: Document = document): PageProduct {
         options,
         offerPrice(many(child.offers)[0]) || offerPrice(child),
         text(many(child.image)[0], 4096),
+        typeof child.sku === 'number' && Number.isSafeInteger(child.sku)
+          ? String(child.sku)
+          : text(child.sku, 80),
       );
     }
   if (!variants.length) {
@@ -366,6 +606,15 @@ export function readProductPage(doc: Document = document): PageProduct {
     }
     if (groups.length > 1) warnings.push('多组规格未公开具体组合，请按实物补齐');
   }
+  const order = variants[0]?.options.map((o) => o.name) || [];
+  for (const v of variants) {
+    if (
+      v.options.length === order.length &&
+      new Set(order).size === order.length &&
+      order.every((name) => v.options.filter((o) => o.name === name).length === 1)
+    )
+      v.options = order.map((name) => v.options.find((o) => o.name === name)!);
+  }
   if (
     variants.length > 400 ||
     variants.some(
@@ -377,17 +626,33 @@ export function readProductPage(doc: Document = document): PageProduct {
   }
   if (!variants.length) warnings.push('未识别完整规格，暂用默认规格');
   if (variants.length ? variants.some((v) => !v.price) : !amount) warnings.push('请补齐售价');
-  return {
+  const parsed: PageProduct = {
+    ...(sourceCategory ? { sourceCategory, categorySource: '商品页结构化类目' } : {}),
+    ...(sourceCategoryId ? { sourceCategoryId } : {}),
     title: name,
     brand: text(
-      object(product.brand).name || product.brand || attrs.get('品牌') || meta('brand'),
+      goods.brandName ||
+        goods.brand_name ||
+        object(goods.brand).name ||
+        goods.brand ||
+        object(product.brand).name ||
+        product.brand ||
+        attrs.get('品牌') ||
+        meta('brand'),
       100,
     ),
     attributes: [...attrs].map(([name, value]) => ({ name, value })),
     price: amount,
-    main,
-    detail,
+    main: main.slice(0, 60),
+    detail: detail.slice(0, 60),
     variants,
     warnings,
   };
+  if (
+    ['item.jd.com', 'item.jd.hk', 'item.m.jd.com', 'item.m.jd.hk', 'item.m.jd.com.cn'].includes(
+      doc.location?.hostname,
+    )
+  )
+    return (jdReader ?? readJdPublic)(doc, parsed, structuredPrice);
+  return parsed;
 }

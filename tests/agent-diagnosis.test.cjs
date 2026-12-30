@@ -982,3 +982,96 @@ test('discount diagnosis distinguishes task target from collapsed page value wit
     assert.equal(f.repairs, 0);
   });
 });
+
+test('未授权读取或原页不可用时，模型建议 resume 也不能操作或重跑页面', async () => {
+  for (const read of [false, true]) {
+    const f = fixture({}, { available: false, reason: '原页已关闭' });
+    f.config.autoReadPage = read;
+    let resumed = 0;
+    await withReplies([reply(JSON.stringify(answer()))], async (requests) => {
+      await f.agent.handleFailure('t', () => resumed++);
+      assert.equal(resumed, 0);
+      assert.equal(f.inspections, read ? 1 : 0);
+      assert.equal(
+        requests[0].tools.some((t) => t.function.name === 'dismiss_notice'),
+        false,
+      );
+    });
+  }
+});
+
+test('未明确开启时旧模型配置不自动发送商品和页面', async () => {
+  const f = fixture();
+  delete f.config.autoDiagnose;
+  delete f.config.autoReadPage;
+  delete f.config.autoRecover;
+  await withReplies([], async (requests) => {
+    await f.agent.handleFailure('t', () => assert.fail('未授权自动恢复'));
+    assert.equal(f.inspections, 0);
+    assert.equal(requests.length, 0);
+  });
+});
+
+test('拼多多接口任务只恢复已有商品和提交编号的原草稿，禁止分配新编号', async () => {
+  for (const commitId of ['12345', undefined]) {
+    const f = fixture(
+      {
+        platform: 'pdd',
+        executionMode: 'pdd_api',
+        apiDraft: { commitId },
+        error: { code: 'page_timeout', message: '读取原草稿超时', recovery: 'inspect_form' },
+      },
+      { available: false, reason: '接口模式' },
+    );
+    let resumed = 0;
+    await withReplies([reply(JSON.stringify(answer()))], async (requests) => {
+      await f.agent.handleFailure('t', () => resumed++);
+      assert.equal(resumed, commitId ? 1 : 0);
+      assert.deepEqual(
+        requests[0].tools.map((t) => t.function.name),
+        ['read_task_facts', 'read_form_fields'],
+      );
+    });
+  }
+});
+
+test('任务诊断期间换店，旧诊断不能自动恢复新目标', async () => {
+  const f = fixture();
+  let resumed = 0;
+  f.agent.inspect = async () => {
+    f.store.updateTask({ ...f.task, shopId: 'other' });
+    return { available: true };
+  };
+  await withReplies([reply(JSON.stringify(answer()))], async () => {
+    await f.agent.handleFailure('t', () => resumed++);
+    assert.equal(resumed, 0);
+    assert.equal(f.task.agentDiagnosis.status, 'interrupted');
+  });
+});
+
+test('等待模型密钥期间任务已变化，不用旧任务覆盖新状态或发送资料', async () => {
+  const f = fixture();
+  f.agent.decrypt = async () => {
+    f.store.updateTask({ ...f.task, status: 'succeeded', error: undefined });
+    return 'fixture-key';
+  };
+  await withReplies([], async (requests) => {
+    await f.agent.handleFailure('t', () => assert.fail('不能恢复已完成任务'));
+    assert.equal(f.task.status, 'succeeded');
+    assert.equal(requests.length, 0);
+  });
+});
+
+test('只开启诊断时只读分析，保留建议，不调用恢复工具', async () => {
+  const f = fixture();
+  f.config.autoRecover = false;
+  await withReplies([reply(JSON.stringify(answer()))], async (requests) => {
+    await f.agent.handleFailure('t', () => assert.fail('未授权恢复'));
+    assert.equal(f.task.agentDiagnosis.status, 'done');
+    assert.equal(f.task.autoRecoveryCount, undefined);
+    assert.deepEqual(
+      requests[0].tools.map((t) => t.function.name),
+      ['read_task_facts', 'read_form_fields'],
+    );
+  });
+});

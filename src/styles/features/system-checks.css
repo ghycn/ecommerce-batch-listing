@@ -1,0 +1,202 @@
+/* ==========================================================================
+   运行环境自检弹窗美化：顶部结论横幅 + 统一清单卡片 + 清晰语义层次
+   ========================================================================== */
+.env-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.env-loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 20px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.env-summary-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--rule);
+  background: #fafafa;
+}
+
+.env-summary-banner.ok {
+  border-color: #bbf7d0;
+  background: var(--green-bg);
+}
+
+.env-summary-banner.warn {
+  border-color: #fde68a;
+  background: var(--amber-bg);
+}
+
+.env-summary-banner.fail {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.env-summary-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius);
+  flex: none;
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.env-summary-banner.ok .env-summary-icon {
+  color: var(--ok);
+}
+
+.env-summary-banner.warn .env-summary-icon {
+  color: var(--warn);
+}
+
+.env-summary-banner.fail .env-summary-icon {
+  color: var(--bad);
+}
+
+.env-summary-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.env-summary-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.env-modal-body .env-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--l1);
+  overflow: hidden;
+}
+
+.env-modal-body .env-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--rule-soft);
+  border-radius: 0;
+  background: var(--l1);
+}
+
+.env-modal-body .env-check-item:last-child {
+  border-bottom: 0;
+}
+
+.env-modal-body .env-check-item.warn {
+  background: #fffdf5;
+}
+
+.env-modal-body .env-check-item.fail {
+  background: #fff8f8;
+}
+
+.env-modal-body .env-check-mark {
+  margin-top: 2px;
+  color: var(--ok);
+}
+
+.env-modal-body .env-check-item.warn .env-check-mark {
+  color: var(--warn);
+}
+
+.env-modal-body .env-check-item.fail .env-check-mark {
+  color: var(--bad);
+}
+
+.env-check-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.env-modal-body .env-check-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 2px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.env-modal-body .env-check-line strong {
+  font-weight: 500;
+}
+
+.env-check-detail {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.env-modal-body .env-check-hint {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(24, 24, 27, 0.04);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.env-modal-body .env-tag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--green-bg);
+  color: var(--ok);
+}
+
+.env-modal-body .env-tag.warn {
+  background: #fef3c7;
+  color: var(--warn);
+}
+
+.env-modal-body .env-tag.fail {
+  background: #fee2e2;
+  color: var(--bad);
+}
+
+.breadcrumb-link {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--ease),
+    color 120ms var(--ease);
+}
+
+.breadcrumb-link:hover {
+  background: var(--l2);
+  color: var(--ink);
+}

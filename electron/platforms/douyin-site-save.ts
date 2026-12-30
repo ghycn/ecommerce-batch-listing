@@ -12,6 +12,12 @@
  *   - 成功标准是 `saveGoods()` 的响应 code + 之后的 previewDetail（由调用方做）。
  */
 import path from 'node:path';
+import {
+  classicDraftAction,
+  remapDouyinMatrix,
+  verifyDouyinClassic,
+  type ClassicPlan,
+} from './douyin-web-matrix';
 import type { BrowserBridge } from '../browser-bridge';
 import type { DouyinProfile } from './douyin-profile';
 
@@ -57,6 +63,7 @@ export interface SiteFacts {
 }
 
 export interface SiteSaveInput {
+  webPlan?: ClassicPlan;
   bridge: BrowserBridge;
   profile: DouyinProfile;
   /** 本地首图绝对路径：必须真实过一次 DOM 上传，类目才会算出来 */
@@ -445,6 +452,8 @@ export async function runSiteSave(
       'SKU 编辑器没打开',
     );
     // 种子行：给编辑器一个成型状态
+    const first = skuArr[0],
+      firstSpec = specArr[0]?.spec_values?.[0]?.name || '默认';
     const seeded = await ev<boolean>(`(() => {
       ${SITE_HELPERS}
       const inp = [...document.querySelectorAll('input')].find((i) => String(i.placeholder || '').indexOf('${cfg.dom.stockPlaceholder}') >= 0);
@@ -453,9 +462,10 @@ export async function runSiteSave(
       for (let i = 0; i < 4 && row && row.querySelectorAll('input').length < 3; i++) row = row.parentElement;
       const boxes = row ? [...row.querySelectorAll('input')] : [];
       const price = boxes.find((i) => !String(i.placeholder || '').length && i !== inp) || boxes[1];
-      __setNative(boxes[0], '默认');
-      if (price) __setNative(price, '199');
-      __setNative(inp, '100');
+      if (!boxes[0] || !price || price===inp || price===boxes[0])return false;
+      __setNative(boxes[0], ${JSON.stringify(firstSpec)});
+      __setNative(price, ${JSON.stringify(String(first.price || ''))});
+      __setNative(inp, ${JSON.stringify(String(first.stock_info?.stock_num ?? first.self_sell_stock ?? ''))});
       return true;
     })()`).catch(() => false);
     lap('sku-seed');
@@ -468,27 +478,10 @@ export async function runSiteSave(
         const o = __findStore(); const ch = o.publishStore.schemaForm.children;
         const specArr = ${JSON.stringify(specArr)};
         const skuArr = ${JSON.stringify(skuArr)};
-        ch['${cfg.nodes.spec}'].setValue(specArr);
-        // 站点会自己重排 spec / spec_values 的 id：必须读回真实 id，再按「值名」重挂 sku 的 spec_detail_ids，
-        // 否则会偶发 code=10013「Sku参数非法:spec_detail_id有误」（实测 3 条里挂 1 条）。
-        const idToName = {};
-        for (const d of specArr) for (const v of (d.spec_values || [])) idToName[String(v.id)] = String(v.name);
-        const nameToId = {};
+        // 响应式组件会原地重写传入对象的编号，保留独立的原始组合表用于核对。
+        ch['${cfg.nodes.spec}'].setValue(JSON.parse(JSON.stringify(specArr)));
         const nowSpec = __val(ch['${cfg.nodes.spec}'].value) || [];
-        for (const d of (Array.isArray(nowSpec) ? nowSpec : []))
-          for (const v of (d.spec_values || [])) nameToId[String(v.name)] = String(v.id);
-        // 初始 id -> 值名是保存前再次重挂的唯一语义来源，绝不回退未知旧 id。
-        window.__dySpecNames = idToName;
-        const remapped = skuArr.map((s, row) => {
-          const ids = (s.spec_detail_ids || []).map((id) => {
-            const valueName = idToName[String(id)];
-            const nextId = valueName ? nameToId[valueName] : '';
-            if (!nextId) throw new Error('sku_remap_failed: 第 ' + (row + 1) + ' 行规格 id=' + String(id) + ' 找不到唯一值名映射');
-            return nextId;
-          });
-          if (ids.length !== (s.spec_detail_ids || []).length) throw new Error('sku_remap_failed: SKU 规格数量不一致');
-          return Object.assign({}, s, { spec_detail_ids: ids });
-        });
+        const remapped = (${remapDouyinMatrix.toString()})(specArr,skuArr,nowSpec);
         ch['${cfg.nodes.sku}'].setValue(remapped);
         const written = __val(ch['${cfg.nodes.sku}'].value) || [];
         if (!Array.isArray(written) || written.length !== remapped.length) throw new Error('sku_remap_failed: SKU 节点回读行数不一致');
@@ -518,7 +511,9 @@ export async function runSiteSave(
   if (input.detailFiles?.length && !cfg.detail?.enabled)
     throw new Error('资料里有详情图，但商详图片上传功能未启用');
   if (cfg.detail?.enabled && input.detailFiles && input.detailFiles.length) {
-    const files = input.detailFiles.slice(0, cfg.detail.max);
+    if (input.detailFiles.length > cfg.detail.max)
+      throw Error('抖店详情图超过当前店铺上限，请核实选图');
+    const files = input.detailFiles;
     const marked = await ev<{ ok: boolean; reason?: string }>(
       `(() => {
       const txt = (el) => (el.textContent || '').replace(/\\s+/g, ' ').trim();
@@ -595,6 +590,47 @@ export async function runSiteSave(
       throw new Error(`详情图没有全部上传：${before} → ${now}，本次 ${files.length} 张`);
   }
 
+  if (input.webPlan) {
+    const plan = input.webPlan;
+    const pageState = `${SITE_HELPERS}
+      const ps=__findStore()?.publishStore, ch=ps?.schemaForm?.children;
+      const get=k=>__val(ch?.[k]?.value);
+      const values=Object.fromEntries(['product_id','is_edit','title','goods_category','category_properties','start_sale_type','freight_id','pic','description','spec_detail','sku_detail'].map(k=>[k,get(k)]));`;
+    const check = async (click: boolean) =>
+      ev<string>(
+        `(()=>{${pageState}
+        return (${classicDraftAction.toString()})(ps,values,${JSON.stringify(plan)},${click},(${verifyDouyinClassic.toString()}),(${remapDouyinMatrix.toString()}));
+      })()`,
+        6000,
+      );
+    await input.beforeEachSave?.();
+    // 平台可能重排了规格编号。重新按维度和选项映射所有行，再逐项读回。
+    const mapped = await ev<string>(`(()=>{${pageState}
+       if(String(ps?.shopId)!==${JSON.stringify(plan.shopId)}||values.product_id||values.is_edit)return '抖店工作页身份已变化';
+       const rows=(${remapDouyinMatrix.toString()})(${JSON.stringify(plan.spec)},${JSON.stringify(plan.rows)},values.spec_detail);
+       ch.sku_detail.setValue(rows);
+       return '';
+    })()`);
+    if (mapped) throw Error(mapped);
+    const reason = await check(false);
+    if (reason) throw Error(reason);
+    await input.beforeEachSave?.();
+    await input.beforeSave?.();
+    const refused = await check(true);
+    if (refused) throw Error(refused);
+    const productId = await bridge.wait(
+      async () =>
+        ev<string>(`(()=>{${pageState}
+      const id=String(values.product_id||'');
+      const ok=[...document.querySelectorAll('[role=dialog],.ecom-g-modal')].some(e=>e.getClientRects().length&&e.innerText.includes('保存成功')&&e.innerText.includes('草稿箱'));
+      return ok&&/^[1-9]\\d{14,19}$/.test(id)&&String(ps?.shopId)===${JSON.stringify(plan.shopId)}?id:'';
+    })()`),
+      30000,
+      '抖店页面未返回本次草稿编号，仅可检查原记录',
+    );
+    return { productId, url: profile.identity.origin + cfg.createPath };
+  }
+
   // 8) 让站点自己保存（保存前再按「站点当前实际 id」重挂一遍 SKU，偶发 spec_detail_id 失效就重试一次）
   const doSave = async () =>
     ev<{
@@ -623,22 +659,8 @@ export async function runSiteSave(
       } else {
       const spec = __val(specNode.value) || [];
       const skus = __val(skuNode.value) || [];
-      const idName = (window.__dySpecNames && typeof window.__dySpecNames === 'object') ? window.__dySpecNames : {};
-      const nameId = {};
-      for (const d of (Array.isArray(spec) ? spec : []))
-        for (const v of (d.spec_values || [])) nameId[String(v.name)] = String(v.id);
       if (Array.isArray(skus) && skus.length) {
-        if (!Object.keys(nameId).length) throw new Error('sku_remap_failed: 当前页面没有可用规格值');
-        const fixed = skus.map((s, row) => {
-          const ids = (s.spec_detail_ids || []).map((id) => {
-            const valueName = idName[String(id)];
-            const nextId = valueName ? nameId[valueName] : '';
-            if (!nextId) throw new Error('sku_remap_failed: 第 ' + (row + 1) + ' 行规格 id=' + String(id) + ' 无法映射到当前页面');
-            return nextId;
-          });
-          if (ids.length !== (s.spec_detail_ids || []).length) throw new Error('sku_remap_failed: SKU 规格数量不一致');
-          return Object.assign({}, s, { spec_detail_ids: ids });
-        });
+        const fixed = (${remapDouyinMatrix.toString()})(${JSON.stringify(specArr)},${JSON.stringify(skuArr)},spec);
         ch['${cfg.nodes.sku}'].setValue(fixed);
         const check = __val(ch['${cfg.nodes.sku}'].value) || [];
         if (!Array.isArray(check) || check.length !== fixed.length) throw new Error('sku_remap_failed: 保存前 SKU 节点回读行数不一致');

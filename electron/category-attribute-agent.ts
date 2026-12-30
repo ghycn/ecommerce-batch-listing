@@ -870,6 +870,7 @@ export class CategoryAttributeAgent {
   constructor(
     private readonly store: CategoryRecipeStore,
     private readonly getRunner: () => Promise<CategoryModelRunner | null>,
+    readonly verifiedInputOnly = false,
   ) {}
 
   private withCategoryLock<T>(lockKey: string, work: () => Promise<T>): Promise<T> {
@@ -900,6 +901,11 @@ export class CategoryAttributeAgent {
     schemaHashOverride?: string,
   ): boolean {
     if (!categoryKey || !schemaFields.length) return false;
+    if (
+      this.verifiedInputOnly &&
+      !schemaFields.some((f) => f.required && !isSensitiveComplianceField(f.name))
+    )
+      return false;
     const existing = this.store.get(platform, categoryKey);
     if (!existing) return true;
     if (existing.status === 'candidate') return true;
@@ -922,6 +928,17 @@ export class CategoryAttributeAgent {
     const existing = this.store.get(platform, categoryKey);
     const source = candidateRecipe || existing;
     if (!source) return undefined;
+    if (this.verifiedInputOnly) {
+      if (
+        !candidateRecipe ||
+        candidateRecipe.status !== 'candidate' ||
+        candidateRecipe.platform !== platform ||
+        candidateRecipe.categoryKey !== categoryKey
+      )
+        return;
+      if (existing?.status === 'candidate' && existing.updatedAt !== candidateRecipe.updatedAt)
+        return;
+    }
 
     const now = new Date().toISOString();
     const key = `${platform}:${categoryKey}`;
@@ -1017,9 +1034,22 @@ export class CategoryAttributeAgent {
     }
 
     // 3. 候选规则（candidate）绝不跨任务复用：若之前保存失败停在 candidate，重新按需评估
-    const activeBase = existing?.status === 'active' ? existing : undefined;
+    const activeBase =
+      existing?.status === 'active' && !(this.verifiedInputOnly && schemaDrifted)
+        ? existing
+        : undefined;
     const localAttempt = applyCategoryRecipe(product, schemaFields, activeBase);
 
+    if (this.verifiedInputOnly) {
+      const evidence = Object.keys(collectRawProductAttributes(product)).some(
+        (k) => !isSensitiveComplianceField(k),
+      );
+      const missing =
+        localAttempt.unresolvedRequired.length ||
+        localAttempt.unmatchedOptions.some((v) => !isSensitiveComplianceField(v.field));
+      if (!evidence || !missing)
+        return { usedAgent: false, reason: 'recipe_hit', ...localAttempt, recipe: activeBase };
+    }
     const runner = await this.getRunner();
     if (!runner) {
       return {

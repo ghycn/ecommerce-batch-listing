@@ -1,0 +1,71 @@
+.task-assistant h3 {
+  font-size: 13px;
+  margin: 3px 0 8px;
+}
+.task-assistant .copilot-quick-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.assistant-summary {
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--l2, #f8fafc);
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.assistant-summary span,
+.assistant-task small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.assistant-recent {
+  display: grid;
+  justify-items: start;
+  margin-top: 6px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  gap: 6px;
+  font-size: 13px;
+}
+.assistant-task {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 2px;
+  text-align: left;
+  font-size: 13px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+.assistant-task:hover {
+  color: var(--accent, #2563eb);
+}
+.assistant-task span {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.assistant-task b,
+.assistant-task small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1230px) {
+  .task-assistant.copilot-docked {
+    position: fixed;
+    right: 0;
+    top: 0;
+    max-width: 92vw;
+    box-shadow: -12px 0 40px #0f172a1a;
+  }
+}

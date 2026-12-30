@@ -128,6 +128,12 @@ export class CdpTransport {
   >();
   private currentTargetId = '';
   private currentSessionId = '';
+  private leaving?: { sessionId: string; allow: boolean; blocked: boolean };
+
+  get targetId() {
+    return this.currentTargetId;
+  }
+
   private recordingNetwork = false;
   private networkLog = new Map<string, NetworkEntry>();
   private closed = false;
@@ -248,6 +254,23 @@ export class CdpTransport {
       this.currentTargetId = '';
       return;
     }
+    // 仅处理当前工作页主动导航期间触发的离开提示。普通确认框（包括上架）一律不碰。
+    const leaving = this.leaving;
+    if (
+      leaving &&
+      sessionId === leaving.sessionId &&
+      method === 'Page.javascriptDialogOpening' &&
+      params.type === 'beforeunload'
+    ) {
+      leaving.blocked = !leaving.allow;
+      void this.send(
+        'Page.handleJavaScriptDialog',
+        { accept: leaving.allow },
+        sessionId,
+        3000,
+      ).catch(() => {});
+      return;
+    }
     if (!this.recordingNetwork) return;
     if (sessionId && this.currentSessionId && sessionId !== this.currentSessionId) return;
 
@@ -333,9 +356,77 @@ export class CdpTransport {
     return sessionId;
   }
 
+  async restoreTab(targetId: string, origins: ReadonlySet<string>) {
+    const tab = (await this.getPageTargets(5000)).find((t) => t.targetId === targetId);
+    if (!tab || !URL.canParse(tab.url) || !origins.has(new URL(tab.url).origin)) return false;
+    await this.attachTarget(tab.targetId, 5000);
+    return true;
+  }
+
+  async replaceListTab(
+    parentId: string,
+    listUrl: string,
+    child: { targetId: string; url: string },
+  ) {
+    const pairIsIntact = async () => {
+      const pages = await this.getPageTargets(5000);
+      return (
+        pages.some((p) => p.targetId === parentId && p.url === listUrl) &&
+        pages.some(
+          (p) => p.targetId === child.targetId && p.url === child.url && p.openerId === parentId,
+        )
+      );
+    };
+    if (this.currentTargetId !== parentId || child.targetId === parentId || !(await pairIsIntact()))
+      return false;
+    const originalSession = this.currentSessionId;
+    await this.attachTarget(child.targetId, 5000);
+    // 切页期间任一方发生变化时，不关闭任何页面，也不将新页记作本店工作页。
+    if (!(await pairIsIntact()) || this.currentTargetId !== child.targetId) {
+      const childSession = this.currentSessionId;
+      this.currentTargetId = parentId;
+      this.currentSessionId = originalSession;
+      if (childSession && childSession !== originalSession)
+        await this.send(
+          'Target.detachFromTarget',
+          { sessionId: childSession },
+          undefined,
+          3000,
+        ).catch(() => {});
+      return false;
+    }
+    await this.send('Target.closeTarget', { targetId: parentId }, undefined, 5000).catch(() => {});
+    return true;
+  }
+
+  private async navigateWorkTab(sessionId: string, url: string, allow: boolean, timeoutMs: number) {
+    await this.send('Page.enable', {}, sessionId, 5000);
+    const leaving = { sessionId, allow, blocked: false };
+    this.leaving = leaving;
+    try {
+      const result = await this.send('Page.navigate', { url }, sessionId, timeoutMs);
+      if (leaving.blocked)
+        throw new ExecutionError(
+          'form_changed',
+          '工作页有未保存的修改，已保留原页，请核对后继续',
+          'inspect_form',
+        );
+      if (result.errorText) throw Error('工作页跳转失败：' + result.errorText);
+    } finally {
+      this.leaving = undefined;
+      await this.send('Page.disable', {}, sessionId, 3000).catch(() => {});
+    }
+  }
+
   private async getPageTargets(timeoutMs: number) {
     const { targetInfos } = await this.send<{
-      targetInfos?: { targetId: string; type: string; title: string; url: string }[];
+      targetInfos?: {
+        targetId: string;
+        type: string;
+        title: string;
+        url: string;
+        openerId?: string;
+      }[];
     }>('Target.getTargets', {}, undefined, timeoutMs);
     return (targetInfos || []).filter((t) => t.type === 'page');
   }
@@ -459,6 +550,7 @@ export class CdpTransport {
           tabs: pages.map((p) => ({
             tabId: stableTabId(p.targetId),
             targetId: p.targetId,
+            openerId: p.openerId,
             title: p.title,
             url: p.url,
           })),
@@ -489,6 +581,12 @@ export class CdpTransport {
         if (!url) throw new Error('导航地址不能为空');
         let sessionId: string;
         let targetId: string;
+        if (args.workTab && !args.newTab && !this.currentSessionId)
+          throw new ExecutionError(
+            'browser_unavailable',
+            '工作页已关闭，请继续原任务以重新连接店铺',
+            'retry',
+          );
         if (args.newTab || !this.currentSessionId) {
           const created = await this.send<{ targetId: string }>(
             'Target.createTarget',
@@ -501,7 +599,9 @@ export class CdpTransport {
         } else {
           targetId = this.currentTargetId;
           sessionId = this.currentSessionId;
-          await this.send('Page.navigate', { url }, sessionId, timeoutMs);
+          if (args.workTab === true)
+            await this.navigateWorkTab(sessionId, url, args.leaveSaved === true, timeoutMs);
+          else await this.send('Page.navigate', { url }, sessionId, timeoutMs);
         }
         // 等待目标页脱离 about:blank 并完成基础文档载入（最多 8 秒，避免刚跳转立即 eval 读旧页）。
         const settleDeadline = Date.now() + Math.min(timeoutMs, 8000);

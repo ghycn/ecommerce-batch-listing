@@ -12,6 +12,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
+import { categoryText } from '../src/category-match';
 export function sanitizeProducts(
   store: Store,
   input: unknown,
@@ -20,6 +21,9 @@ export function sanitizeProducts(
   if (!Array.isArray(input) || !input.length || input.length > 200)
     throw new Error('商品资料数量不正确');
   const assets = new Map([...store.all<Asset>('assets'), ...incomingAssets].map((a) => [a.id, a]));
+  const existing = store.all<Product>('products');
+  const byId = new Map(existing.map((p) => [p.id, p]));
+  const byCode = new Map(existing.map((p) => [p.code, p.id]));
   const ids = new Set<string>();
   const codes = new Set<string>();
   return input.map((raw) => {
@@ -53,6 +57,35 @@ export function sanitizeProducts(
       if (typeof raw[key] !== 'string' || raw[key].length > 2000)
         throw new Error(`商品字段「${key}」内容不正确`);
       p[key] = raw[key].trim();
+    }
+    if (raw.transfer !== undefined) {
+      const x = raw.transfer;
+      if (
+        !x ||
+        !['pdd', 'taobao', 'tmall', 'jd', 'douyin', 'local'].includes(x.source) ||
+        typeof x.sourceId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(x.sourceId) ||
+        typeof x.category !== 'string' ||
+        x.category.length > 400 ||
+        typeof x.automatic !== 'boolean'
+      )
+        throw Error('商品采集来源或类目路径不正确');
+      p.transfer = {
+        source: x.source,
+        sourceId: x.sourceId,
+        category: categoryText(x.category),
+        automatic: x.automatic,
+      };
+      if (x.review !== undefined) {
+        if (
+          !Array.isArray(x.review) ||
+          x.review.length > 12 ||
+          x.review.some((s: unknown) => typeof s !== 'string' || s.length > 160)
+        )
+          throw Error('采集核对事项不正确');
+        if (x.review.length)
+          p.transfer.review = x.review.map((s: string) => s.trim()).filter(Boolean);
+      }
     }
     if (typeof raw.shopId === 'string' && raw.shopId.length <= 128 && raw.shopId.trim())
       p.shopId = raw.shopId.trim();
@@ -90,15 +123,11 @@ export function sanitizeProducts(
     if (!p.code || p.code.length > 100 || codes.has(p.code))
       throw new Error('商品编码须填写且不能重复');
     codes.add(p.code);
-    const previous = store.all<Product>('products').find((existing) => existing.id === p.id);
+    const previous = byId.get(p.id);
     if (previous?.collectionSource) p.collectionSource = previous.collectionSource;
     if (previous && previous.savedAt !== raw.savedAt)
       throw new Error(`商品 ${p.code} 已被更新，请关闭后重新导入或打开资料，核对最新版再保存`);
-    if (
-      store
-        .all<Product>('products')
-        .some((existing) => existing.code === p.code && existing.id !== p.id)
-    )
+    if (byCode.has(p.code) && byCode.get(p.code) !== p.id)
       throw new Error(`商品编码 ${p.code} 已存在，请编辑原商品`);
     if (!Array.isArray(raw.skus) || raw.skus.length > 400) throw new Error('商品规格数量不正确');
     p.skus = raw.skus.map((sku: Record<string, unknown>, index: number) => {

@@ -1,0 +1,323 @@
+/* 模板下载弹窗重构：顶部下载区 + 分区说明卡 */
+.template-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.template-download-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-lg);
+  background: #f6fbf9;
+}
+
+.template-download-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.template-download-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.template-download-hero .template-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.template-section {
+  padding: 16px 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--l1);
+}
+
+.template-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.template-step {
+  display: inline-grid;
+  place-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  color: var(--brand-press);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.template-body .template-section h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.template-body .template-section p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.template-body .template-section p:last-child {
+  margin-bottom: 0;
+}
+
+.template-callout {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid #ead8b1;
+  border-radius: var(--radius);
+  background: #fdf8ec;
+  color: var(--warn);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.template-callout strong {
+  color: #6b4308;
+  font-weight: 600;
+}
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .template-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   抖店按类目导出属性清单 & 后台类目选择器排版
+   ========================================================================== */
+.attribute-sheet {
+  padding: 16px 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--l1);
+}
+
+.attribute-sheet-desc {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.attribute-sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.attribute-sheet-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.attribute-sheet-field > span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.category-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: #f8f9fb;
+}
+
+.category-picker-value {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.category-picker-value.filled {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.category-picker-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.button.category-open {
+  background: var(--l1);
+  border-color: var(--brand-border);
+  color: var(--brand-press);
+}
+
+.button.category-open:hover:not(:disabled) {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-press);
+}
+
+.attribute-sheet-saved {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius);
+  background: var(--brand-soft);
+  color: var(--brand-press);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.attribute-sheet-saved strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.attribute-sheet-saved p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* 后台类目选择弹窗 */
+.category-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(15, 23, 36, 0.36);
+  backdrop-filter: blur(2px);
+}
+
+.category-dialog {
+  width: min(640px, 100%);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-modal);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.category-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.category-dialog > header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.category-dialog > header p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.category-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  padding: 20px 24px 12px;
+  overflow-y: auto;
+}
+
+.category-level {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.category-level > span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.category-picked {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 24px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
+  background: #f8f9fb;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.category-picked > svg {
+  color: var(--brand);
+  flex: none;
+}
+
+.category-picked code {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--brand-soft);
+  color: var(--brand-press);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.category-dialog > .error-message {
+  margin: 0 24px 12px;
+}
+
+.category-dialog > footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--rule-soft);
+  background: #fafbfc;
+}

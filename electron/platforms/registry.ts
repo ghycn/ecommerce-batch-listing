@@ -39,6 +39,7 @@ export type PlatformRuntime = {
   ): Promise<VerifiedIdentity | undefined>;
   inspectDiagnosis(task: Task, shop: Shop): Promise<PageFacts>;
   recoverPage(task: Task, shop: Shop, action: PageRecovery): Promise<RecoveryResult>;
+  readDraftReceipt?(task: Task, shop: Shop): Promise<NonNullable<Task['result']> | null>;
   /** 读后台可选的到店安装模板；给了 editUrl 就先让桥接打开那个编辑页。 */
   installTemplates?(
     shop: Shop,
@@ -70,6 +71,8 @@ export class PlatformRegistry {
     private readonly userDataDirectory: string,
     private readonly decrypt: (shop: Shop) => Promise<string>,
     private readonly categoryAgent?: CategoryAttributeAgent,
+    private readonly profileAgent?: (id: string) => CategoryAttributeAgent | undefined,
+    private readonly localPdd?: (id: string) => import('../web-pdd-local').LocalPddPort,
   ) {
     this.runtimes = {
       pdd: this.createRuntime('pdd'),
@@ -78,9 +81,13 @@ export class PlatformRegistry {
       jd: this.createRuntime('jd'),
     };
   }
-  private createRuntime(platform: PlatformId): PlatformRuntime {
+  private createRuntime(
+    platform: PlatformId,
+    categoryAgent = this.categoryAgent,
+    local?: import('../web-pdd-local').LocalPddPort,
+  ): PlatformRuntime {
     if (platform === 'jd') {
-      const jd = new JdAdapter(this.userDataDirectory, this.decrypt, this.categoryAgent);
+      const jd = new JdAdapter(this.userDataDirectory, this.decrypt, categoryAgent);
       return {
         id: 'jd',
         portal: platformMeta('jd').portal,
@@ -91,11 +98,12 @@ export class PlatformRegistry {
       };
     }
     if (platform === 'taobao') {
-      const taobao = new TaobaoAdapter(this.userDataDirectory, this.decrypt, this.categoryAgent);
+      const taobao = new TaobaoAdapter(this.userDataDirectory, this.decrypt, categoryAgent);
       return {
         id: 'taobao',
         portal: platformMeta('taobao').portal,
         adapter: taobao,
+        readDraftReceipt: (task, shop) => taobao.readDraftReceipt(task, shop),
         verifyLogin: async (shop, mode, onEvent) => {
           await taobao.verifyLogin(shop, mode, onEvent);
           return undefined;
@@ -105,7 +113,7 @@ export class PlatformRegistry {
       };
     }
     if (platform === 'douyin') {
-      const douyin = new DouyinAdapter(this.userDataDirectory, this.decrypt, this.categoryAgent);
+      const douyin = new DouyinAdapter(this.userDataDirectory, this.decrypt, categoryAgent);
       return {
         id: 'douyin',
         portal: platformMeta('douyin').portal,
@@ -120,7 +128,7 @@ export class PlatformRegistry {
         probeCategorySchema: (shop, category) => douyin.probeCategorySchema(shop, category),
       };
     }
-    const pdd = new PddAdapter(this.userDataDirectory, this.decrypt, this.categoryAgent);
+    const pdd = new PddAdapter(this.userDataDirectory, this.decrypt, categoryAgent, local);
     return {
       id: 'pdd',
       portal: platformMeta('pdd').portal,
@@ -138,6 +146,11 @@ export class PlatformRegistry {
   forShop(shop: Pick<Shop, 'platform' | 'browserProfile'> | undefined): PlatformRuntime {
     const platform = requireEnabledPlatform(shop?.platform).id;
     const profile = shop?.browserProfile;
+    if (
+      profile?.provider === 'pdd-local' &&
+      (!this.localPdd || platform !== 'pdd' || !/^localpdd:[a-f0-9]{64}$/.test(profile.profileId))
+    )
+      throw Error('本机拼多多窗口只能用于已绑定的网页草稿店铺');
     if (!profile?.provider || !profile.profileId) {
       return this.runtimes[platform];
     }
@@ -145,7 +158,13 @@ export class PlatformRegistry {
     const key = `${platform}:${profile.provider}:${profile.profileId}`;
     let runtime = this.profileRuntimes.get(key);
     if (!runtime) {
-      runtime = this.createRuntime(platform);
+      runtime = this.createRuntime(
+        platform,
+        profile.provider === 'order-collector' || profile.provider === 'pdd-local'
+          ? this.profileAgent?.(profile.profileId)
+          : undefined,
+        profile.provider === 'pdd-local' ? this.localPdd?.(profile.profileId) : undefined,
+      );
       this.profileRuntimes.set(key, runtime);
     }
     return runtime;

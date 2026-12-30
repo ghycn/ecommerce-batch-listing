@@ -7,6 +7,7 @@ import { BridgeSetup } from './bridge-setup';
 import { BitBrowserClient } from './bitbrowser-client';
 import { orderCollector } from './order-collector';
 import { CdpTransport } from './cdp-transport';
+import { ListingTab, connectShopTab, watchListingForm } from './listing-tab';
 import type { ShopBrowserProfile } from '../src/types';
 
 export type Node = {
@@ -48,6 +49,8 @@ export class BrowserBridge {
   constructor(
     private readonly startUrl: string,
     trustedOrigins: string[] = [],
+    private readonly workspace?: string,
+    private readonly localPdd?: import('./web-pdd-local').LocalPddPort,
   ) {
     const url = new URL(startUrl);
     if (url.protocol !== 'https:' || url.username || url.password)
@@ -69,6 +72,14 @@ export class BrowserBridge {
   // The daemon outlives browser/App restarts. Keep one session for this adapter's
   // entire queue, without inheriting old tab IDs from an earlier App process.
   private readonly session = `goods-workspace-${randomUUID()}`;
+  // 临时采集器只释放自身的 CDP 连接，不关闭用户浏览器或其标签页。
+  disconnect() {
+    this.cdp?.close();
+    this.cdp = undefined;
+    this.activeProfile = undefined;
+    this.workTab = undefined;
+    this.watched = undefined;
+  }
   sameProfile(next?: ShopBrowserProfile): boolean {
     const a = this.activeProfile;
     if (next?.provider === 'order-collector' && !this.cdp?.connected) return false;
@@ -87,6 +98,19 @@ export class BrowserBridge {
   ): Promise<T> {
     // 暂停/超时后不再发出任何新命令（闸自己会抛带指引的 ExecutionError）。
     bridgeGate.getStore()?.();
+    if (this.localPdd) {
+      if (
+        this.activeProfile?.provider !== 'pdd-local' ||
+        this.activeProfile.profileId !== this.localPdd.id ||
+        action !== 'evaluate' ||
+        typeof args.code !== 'string' ||
+        Object.keys(args).length !== 1
+      )
+        throw Error('独立拼多多窗口只接受原店铺的内置页面操作');
+      const value = await this.localPdd.evaluate(args.code, timeoutMs);
+      bridgeGate.getStore()?.();
+      return { value } as T;
+    }
     if (this.cdp) {
       return await this.cdp.call<T>(action, args, timeoutMs);
     }
@@ -148,29 +172,137 @@ export class BrowserBridge {
       20000,
     );
   }
-  async connect(profile?: ShopBrowserProfile) {
-    if (profile?.provider === 'order-collector') {
-      // 专用商品标签页。不能通过 find_tab 抢占订单采集正在使用的页面。
-      const ws = await orderCollector.open(profile.profileId);
-      const reuse = this.sameProfile(profile) && this.cdp?.wsUrl === ws;
-      if (!reuse) {
-        this.cdp?.close();
-        this.cdp = new CdpTransport(ws);
-        await this.cdp.connect();
+  private workTab?: ListingTab;
+  private watched?: { token: string; target: string; sealed: boolean };
+  async watchBeforeSave() {
+    const target = this.workTargetId;
+    this.watched = undefined;
+    if (!target) return;
+    const token = randomUUID();
+    const ok = await this.eval<boolean>(
+      '(' + watchListingForm.toString() + ')("watch",' + JSON.stringify(token) + ')',
+      2500,
+    ).catch(() => false);
+    if (ok === true && target === this.workTargetId)
+      this.watched = { token, target, sealed: false };
+  }
+  confirmSavedWorkTab() {
+    if (this.watched?.target && this.watched.target === this.workTargetId)
+      this.watched.sealed = true;
+  }
+  private async canLeaveSavedForm() {
+    const proof = this.watched;
+    if (!proof?.sealed || proof.target !== this.workTargetId) return false;
+    return (
+      (await this.eval<boolean>(
+        '(' + watchListingForm.toString() + ')("check",' + JSON.stringify(proof.token) + ')',
+        2500,
+      ).catch(() => false)) === true
+    );
+  }
+
+  /** 只读重连严格限定到本程序为同店、同一浏览器登记的工作页，不导航、不打开标签。 */
+  async restoreOrderWorkTab(profile?: ShopBrowserProfile): Promise<boolean> {
+    if (profile?.provider !== 'order-collector') return false;
+    let restored = false;
+    await connectShopTab(profile.profileId, async () => {
+      bridgeGate.getStore()?.();
+      const ws = await orderCollector.existingWindow(profile.profileId);
+      if (!ws) return;
+      const tab = new ListingTab(profile.profileId, this.origin, ws, this.workspace);
+      const id = tab.targetId;
+      if (!id) return;
+      if (!this.sameProfile(profile) || this.cdp?.wsUrl !== ws) {
+        this.disconnect();
+        const transport = new CdpTransport(ws);
+        try {
+          await transport.connect();
+        } catch (error) {
+          transport.close();
+          throw error;
+        }
+        this.cdp = transport;
         this.activeProfile = { ...profile };
       }
-      try {
-        this.checkTab(
-          await this.call<TabResult>('navigate', { url: this.startUrl, newTab: !reuse }),
-        );
-      } catch (error) {
-        this.cdp?.close();
-        this.cdp = undefined;
-        this.activeProfile = undefined;
-        throw error;
+      bridgeGate.getStore()?.();
+      if (await this.cdp.restoreTab(id, this.origins)) {
+        this.workTab = tab;
+        restored = this.workTargetId === id;
       }
+    });
+    return restored;
+  }
+
+  private async connectOrderTab(profile: ShopBrowserProfile, retryUrl?: string) {
+    bridgeGate.getStore()?.();
+    const live = this.sameProfile(profile) ? this.cdp?.wsUrl : undefined;
+    const ws = await orderCollector.open(profile.profileId, live);
+    bridgeGate.getStore()?.();
+    if (live !== ws || !this.cdp) {
+      this.cdp?.close();
+      this.cdp = new CdpTransport(ws);
+      await this.cdp.connect();
+      this.activeProfile = { ...profile };
+    }
+    const tab = new ListingTab(profile.profileId, this.origin, ws, this.workspace);
+    const id = tab.targetId;
+    const restored = !!id && (await this.cdp.restoreTab(id, this.origins));
+    if (restored) {
+      this.workTab = tab;
+      if (
+        !retryUrl &&
+        (await this.eval<boolean>('location.href===' + JSON.stringify(this.startUrl), 2500).catch(
+          () => false,
+        )) === true
+      )
+        return;
+    }
+    // 同店重试也只允许离开原任务的同一张新品表单。
+    const leaveSaved =
+      !!(restored && (await this.canLeaveSavedForm())) ||
+      !!(
+        restored &&
+        retryUrl &&
+        (await this.eval<boolean>('location.href===' + JSON.stringify(retryUrl), 3000).catch(
+          () => false,
+        ))
+      );
+    const result = await this.call<TabResult>('navigate', {
+      url: this.startUrl,
+      newTab: !restored,
+      workTab: true,
+      leaveSaved,
+    });
+    this.checkTab(result);
+    this.watched = undefined;
+    this.workTab = tab;
+    if (this.cdp.targetId !== id) tab.remember(this.cdp.targetId);
+  }
+
+  async connect(profile?: ShopBrowserProfile, options: { retryUrl?: string } = {}) {
+    if (this.localPdd || profile?.provider === 'pdd-local') {
+      bridgeGate.getStore()?.();
+      if (
+        !this.localPdd ||
+        profile?.provider !== 'pdd-local' ||
+        this.localPdd.id !== profile.profileId ||
+        this.origin !== 'https://mms.pinduoduo.com' ||
+        profile.apiUrl ||
+        options.retryUrl
+      )
+        throw Error('独立拼多多窗口绑定不符');
+      await this.localPdd.connect();
+      bridgeGate.getStore()?.();
+      this.activeProfile = { ...profile };
       return;
     }
+    if (profile?.provider === 'order-collector') {
+      await connectShopTab(profile.profileId, () =>
+        this.connectOrderTab(profile, options.retryUrl),
+      );
+      return;
+    }
+    this.workTab = undefined;
     if (profile?.provider === 'bitbrowser') {
       if (!this.cdp?.connected || !this.sameProfile(profile)) {
         this.cdp?.close();
@@ -249,15 +381,49 @@ export class BrowserBridge {
   snapshot() {
     return this.call<{ url: string; tree: Node[] }>('snapshot');
   }
-  async navigate(url: string, options: { newTab?: boolean } = {}) {
+  get workTargetId() {
+    if (this.activeProfile?.provider !== 'order-collector' || !this.cdp?.targetId) return undefined;
+    return this.cdp.targetId === this.workTab?.targetId ? this.cdp.targetId : undefined;
+  }
+
+  get ownsCurrentTab() {
+    return !!this.workTargetId;
+  }
+
+  /** 平台只能另开编辑页面时，保留新页，回收原来的只读列表页。 */
+  async adoptWorkPopup(child: { targetId: string; url: string }, listUrl: string) {
+    const parent = this.workTargetId;
+    if (
+      !parent ||
+      !this.cdp ||
+      !this.workTab ||
+      !URL.canParse(child.url) ||
+      !this.origins.has(new URL(child.url).origin)
+    )
+      return false;
+    bridgeGate.getStore()?.();
+    if (!(await this.cdp.replaceListTab(parent, listUrl, child))) return false;
+    this.workTab.remember(child.targetId);
+    return true;
+  }
+
+  async navigate(url: string, options: { newTab?: boolean; leaveSaved?: boolean } = {}) {
+    if (this.workTab && !this.ownsCurrentTab)
+      throw new ExecutionError(
+        'browser_unavailable',
+        '工作页已关闭或切换，请继续原任务以重新连接店铺',
+        'retry',
+      );
     try {
       await this.call('navigate', {
         url,
-        ...options,
-        ...(options.newTab ? { group_title: '电商批量上架助手' } : {}),
+        ...(this.ownsCurrentTab ? { workTab: true, leaveSaved: options.leaveSaved === true } : {}),
+        ...(options.newTab && !this.workTab
+          ? { newTab: true, group_title: '电商批量上架助手' }
+          : {}),
       });
     } catch (error) {
-      if (!/beforeunload/i.test((error as Error).message)) throw error;
+      if (this.workTab || !/beforeunload/i.test((error as Error).message)) throw error;
       await this.call('cdp', { method: 'Page.handleJavaScriptDialog', params: { accept: true } });
     }
   }

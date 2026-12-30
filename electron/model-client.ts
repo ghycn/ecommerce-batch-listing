@@ -16,7 +16,7 @@ export class ModelToolFormatError extends Error {
     super(`模型工具请求格式不正确：${reason}`);
   }
 }
-function normalizeToolCalls(value: unknown): ToolCall[] {
+export function normalizeToolCalls(value: unknown): ToolCall[] {
   if (!Array.isArray(value)) throw new ModelToolFormatError('tool_calls 应为数组');
   if (value.length > 6) throw new ModelToolFormatError('单次工具数量超过 6 个');
   const ids = new Set<string>();

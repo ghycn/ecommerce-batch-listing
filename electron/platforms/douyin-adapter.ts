@@ -158,7 +158,7 @@ export class DouyinAdapter implements PlatformAdapter {
     const bridge =
       shop?.browserProfile?.provider === 'order-collector' && this.bridge
         ? this.bridge
-        : new BrowserBridge(DY.home, [DY.create, DY.list]);
+        : new BrowserBridge(DY.home, [DY.create, DY.list], this.userDataDirectory);
     await bridge.connect(shop?.browserProfile);
     this.bridge = bridge;
     return bridge;
@@ -346,7 +346,20 @@ export class DouyinAdapter implements PlatformAdapter {
     }
 
     // 核验是只读动作：不导航、不填账号、不提交验证码。
-    const facts = await this.loginFacts(bridge);
+    let facts = await this.loginFacts(bridge);
+    // 采集窗口新开首页时，导航栏往往早于店铺身份渲染。仅等待缺失信息，不重试错店或登录页。
+    if (shop.browserProfile?.provider === 'order-collector') {
+      const deadline = Date.now() + 8000;
+      while (
+        facts?.origin === DY.origin &&
+        !facts.loginPage &&
+        (!facts.positive || !facts.shopName) &&
+        Date.now() < deadline
+      ) {
+        await delay(300);
+        facts = await this.loginFacts(bridge);
+      }
+    }
     if (!facts || facts.origin !== DY.origin || facts.loginPage)
       throw new ShopLoginError(
         'not_logged_in',

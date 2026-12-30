@@ -8,6 +8,8 @@ const {
 } = require('../dist-electron/electron/platforms/jd-publish.js');
 const {
   jdSaveControl,
+  jdSelectOption,
+  jdDraftFacts,
   readJdList,
   jdSaveResponse,
   openJdDraftRow,
@@ -55,6 +57,33 @@ test('京麦普通发品 DOM 回归', async (t) => {
     assert.equal(await selectJdCategory(bridge, '乐器 > 小号', ''), '乐器 > 小号');
     await assert.rejects(selectJdCategory(bridge, '乐器 > 大号', ''), /不一致/);
   });
+  await t.test('跨平台自动匹配商家类目，同义词命中后仍核对京麦表单路径', async () => {
+    const { createCategoryRoute } = require('../dist-electron/electron/category-routing');
+    const task = {
+      webDraftOnly: true,
+      platform: 'jd',
+      productSnapshot: {
+        title: '双肩背包',
+        category: '',
+        transfer: { source: 'tmall', category: '服饰 > 箱包 > 双肩背包', automatic: true },
+      },
+    };
+    const route = createCategoryRoute(task, [], {
+      guard() {},
+      patch(v) {
+        Object.assign(task, v);
+      },
+    });
+    await page.setContent(`<div class="vc-category-column"><div class="vc-category-column__name">箱包</div></div>
+    <div class="vc-category-column"><div class="vc-category-column__name" onclick="document.querySelector('section').hidden=false">双肩包</div></div>
+    <section hidden class="productlaunch-category-active"><span class="productlaunch-category-item">箱包</span><span class="productlaunch-category-item">双肩包</span></section>
+    <button class="jd-button" onclick="document.querySelector('main').hidden=false">下一步，完善其他商品信息</button>
+    <main hidden><p id="category-name">箱包 &gt; 双肩包</p><input placeholder="请输入商品标题"></main>`);
+    assert.equal(await selectJdCategory(bridge, '', '', route), '箱包 > 双肩包');
+    assert.equal(task.categoryMatch.path, '箱包 > 双肩包');
+    await page.locator('#category-name').evaluate((e) => (e.innerText = '箱包 > 收纳袋'));
+    await assert.rejects(selectJdCategory(bridge, '', '', route), /类目/);
+  });
   await t.test('品牌搜索使用精确品牌名，区分编号和公司名称', async () => {
     await page.setContent(`<div class="jd-form-item"><label>品牌</label><div class="jd-select">
       <input aria-controls="brands" aria-expanded="false" onclick="this.setAttribute('aria-expanded','true')" oninput="document.getElementById('brands').hidden=false">
@@ -64,6 +93,21 @@ test('京麦普通发品 DOM 回归', async (t) => {
     assert.equal(await pub.selectLabeledOption('品牌', 'BACH', true), true);
     assert.equal(await page.locator('input').inputValue(), 'BACH[123]');
   });
+  await t.test(
+    '品牌框只显示编号时，核对标题栏只读品牌，不能用标题文本或覆盖明确的品牌名',
+    async () => {
+      await page.setContent(`<div class="jd-form-item"><label>品牌</label><div class="jd-select"><input readonly value="1365950"></div></div>
+      <div class="shop-title__fill"><input readonly value="BACH"><input placeholder="请输入商品标题" value="BACH"></div>`);
+      const check = () =>
+        page.evaluate(`(${jdSelectOption.toString()})('^(?:商品)?品牌$','BACH','check')`);
+      assert.equal(await check(), 'selected');
+      await page.locator('.jd-select input').evaluate((e) => (e.value = '其他[123]'));
+      assert.notEqual(await check(), 'selected');
+      await page.locator('.jd-select input').evaluate((e) => (e.value = '1365950'));
+      await page.locator('.shop-title__fill input[readonly]').evaluate((e) => e.remove());
+      assert.notEqual(await check(), 'selected');
+    },
+  );
   await t.test('过滤占位行，按合并单元格和实际规格定位，复核时识别错价', async () => {
     const cells = '<td><input></td><td><input></td><td><input></td>';
     await page.setContent(`<div class="sale-dimension-container"><span class="sale-dimension-header-name">规格</span><div class="sale-unstructured-template_item"><input value="黑"><input value="白"></div></div>
@@ -277,6 +321,46 @@ test('京麦普通发品 DOM 回归', async (t) => {
     assert.equal(await page.title(), 'edit');
   });
   await t.test(
+    '草稿箱编辑优先提取当前行的草稿地址，不新开窗口，离开处理函数后恢复原有行为',
+    async () => {
+      await page.setContent(`<span id="tab-DraftWare" aria-selected="true"></span><table><tbody>
+      <tr class="render-row"><td class="product-box"><span class="product-name">小号</span></td>
+      <td class="base-time-content">2026-12-29 12:34:56</td><td><button>编辑</button></td></tr>
+      </tbody></table>`);
+      const url = 'https://wares-jdm.jd.com/popPublish/?categoryId=36783&draftId=123456789';
+      const run = async (dest) =>
+        page.evaluate(
+          ({ dest, script }) => {
+            const original = window.open;
+            let tabs = 0;
+            const spy = () => {
+              tabs++;
+              return null;
+            };
+            window.open = spy;
+            document.querySelector('button').onclick = () => window.open(dest, '_blank');
+            try {
+              const result = eval(script);
+              return { result, tabs, restored: window.open === spy };
+            } finally {
+              window.open = original;
+            }
+          },
+          { dest, script: `(${openJdDraftRow.toString()})('小号','2026-12-29T04:34:56Z')` },
+        );
+      assert.deepEqual(await run(url), { result: { draftUrl: url }, tabs: 0, restored: true });
+      const entry = url.replace('popPublish', 'newPublish');
+      assert.deepEqual(await run(entry), { result: { draftUrl: entry }, tabs: 0, restored: true });
+      for (const dest of [
+        'https://example.org/popPublish/?draftId=123',
+        url + '&wareId=12',
+        url + '&draftId=1',
+        url.replace('123456789', 'abc'),
+      ])
+        assert.deepEqual(await run(dest), { result: 'invalid', tabs: 0, restored: true });
+    },
+  );
+  await t.test(
     '京麦测试草稿读回校验编号、货号、主图数、SKU 价格与库存，编辑页不允许再次保存',
     async () => {
       const { JdAdapter } = require('../dist-electron/electron/platforms/jd-adapter.js');
@@ -360,6 +444,8 @@ test('京麦普通发品 DOM 回归', async (t) => {
         task.backendChecks.find((c) => c.key === 'images').message,
         /白底图覆盖 1 个 SKU/,
       );
+      await page.locator('.jd-select input').evaluate((e) => (e.value = '1365950'));
+      assert.equal((await page.evaluate(`(${jdDraftFacts.toString()})()`)).brand, 'BACH');
       const check = await page.evaluate(
         `(${jdSaveControl.toString()})(['保存草稿'],true,{title:'演示小号',code:'T-1'})`,
       );

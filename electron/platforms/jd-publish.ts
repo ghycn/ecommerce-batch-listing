@@ -25,6 +25,7 @@ import type { Product, Shop, Task, TaskStep } from '../../src/types';
 import {
   type CategoryAttributeAgent,
   type CategoryFieldSpec,
+  type CategoryRecipe,
   computeSchemaHash,
 } from '../category-attribute-agent';
 
@@ -344,6 +345,7 @@ export function resolveJdSaveActionLabel(shelfTime: string): {
 // ─────────────────────── 页面自动化执行 ───────────────────────
 
 export type JdPublishDeps = {
+  locateField?: import('../execution').ExecutionContext['locateJdField'];
   bridge: BrowserBridge;
   directory: string;
   patch: (values: Partial<Task>, message?: string) => void;
@@ -351,6 +353,7 @@ export type JdPublishDeps = {
   guard: () => void;
   check: (key: string, status: 'passed' | 'failed' | 'not_applicable', message: string) => void;
   categoryAgent?: CategoryAttributeAgent;
+  categoryRoute?: import('../category-routing').CategoryRoute;
 };
 
 type JdProbedAttr = {
@@ -378,7 +381,20 @@ const DISMISS_JD_POPUPS = `(() => {
 })()`;
 
 export class JdPublish {
+  private pendingRecipe?: CategoryRecipe;
   constructor(private deps: JdPublishDeps) {}
+  confirmDraftAttributes() {
+    const candidate = this.pendingRecipe;
+    if (!candidate || !this.deps.categoryAgent) return;
+    this.pendingRecipe = undefined;
+    try {
+      const result = this.deps.categoryAgent.markVerified('jd', candidate.categoryKey, candidate);
+      if (result?.status === 'active')
+        this.deps.patch({}, '本店类目属性已从京麦草稿逐项核对，下次将复用字段对应关系');
+    } catch {
+      this.deps.patch({}, '草稿已核对，类目规则未能保存');
+    }
+  }
 
   private async dismissPopups() {
     try {
@@ -438,7 +454,13 @@ export class JdPublish {
 
   private async selectCategory(product: Product): Promise<void> {
     const { bridge } = this.deps;
-    const actual = await selectJdCategory(bridge, product.category, product.brand.trim());
+    const actual = await selectJdCategory(
+      bridge,
+      product.category,
+      product.brand.trim(),
+      this.deps.categoryRoute,
+    );
+    if (this.deps.categoryRoute?.automatic) product.category = actual;
     const formUrl = normalizeJdPublishUrl(await bridge.eval<string>('location.href'));
     const url = formUrl ? new URL(formUrl) : null;
     if (
@@ -483,6 +505,8 @@ export class JdPublish {
       })()`,
       5000,
     );
+    if (!selector && (marker === 'title' || marker === 'outerId') && this.deps.locateField)
+      return this.deps.locateField(marker, this.deps.bridge);
     if (!selector) return false;
     await this.deps.bridge.fill(selector, value, 'keyboard');
     return true;
@@ -620,6 +644,26 @@ export class JdPublish {
           product,
           log: (message) => this.deps.patch({}, message),
         });
+        if (
+          this.deps.categoryAgent.verifiedInputOnly &&
+          adapted.recipe &&
+          adapted.appliedRules.length
+        ) {
+          const learned = new Set([
+            ...Object.values(adapted.recipe.fieldAliases),
+            ...Object.keys(adapted.recipe.optionAliases),
+          ]);
+          const draftAttributes = schemaFields.flatMap((f) =>
+            learned.has(f.name) && adapted.attributes[f.name]
+              ? [{ id: f.id, name: f.name, value: adapted.attributes[f.name] }]
+              : [],
+          );
+          if (draftAttributes.length) {
+            this.deps.patch({ draftAttributes });
+            if (adapted.usedAgent && adapted.recipe.status === 'candidate')
+              this.pendingRecipe = adapted.recipe;
+          }
+        }
         for (const [k, v] of Object.entries(adapted.attributes || {})) {
           if (!resolvedMap.has(k) && v.trim()) resolvedMap.set(k, v.trim());
         }
@@ -632,8 +676,12 @@ export class JdPublish {
     for (const [name, value] of resolvedMap.entries()) {
       const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const ok =
-        (await this.selectLabeledOption(`^\\*?\\s*${escaped}`, value)) ||
-        (await this.fillLabeledInput(`^\\*?\\s*${escaped}`, value, `attr-${filledCount}`));
+        (await this.selectLabeledOption(`^\\*?\\s*${escaped}\\s*[：:]?$`, value)) ||
+        (await this.fillLabeledInput(
+          `^\\*?\\s*${escaped}\\s*[：:]?$`,
+          value,
+          `attr-${filledCount}`,
+        ));
       if (ok) filledCount++;
       else if (
         product.attributes?.some((a) => a.name.trim() === name && a.required) ||
@@ -911,7 +959,11 @@ export class JdPublish {
     const { bridge } = this.deps;
     const settings = jdListingSettings(product);
     const action = resolveJdSaveActionLabel(settings.shelfTime);
-    if (action.mode === 'publish')
+    if (
+      action.mode === 'publish' ||
+      (t.webDraftOnly && action.mode !== 'draft') ||
+      (t.webWarehouseOnly && action.mode !== 'wait')
+    )
       throw new ExecutionError(
         'invalid_product',
         '自动任务不执行立即上架，请选择保存草稿或放入待售',
@@ -961,7 +1013,7 @@ export class JdPublish {
   }
 
   async run(t: Task, shop: Shop): Promise<{ goodsId?: string }> {
-    const product = t.productSnapshot;
+    const product = { ...t.productSnapshot };
     if (!['放入待售', '保存草稿'].includes(jdListingSettings(product).shelfTime))
       throw new ExecutionError(
         'invalid_product',

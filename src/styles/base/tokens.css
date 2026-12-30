@@ -1,0 +1,19 @@
+:root {
+  --bg: #f5f6f8;
+  --surface: #fff;
+  --sidebar: #f0f2f6;
+  --ink: #252d3b;
+  --muted: #626d7e;
+  --line: #e0e5ec;
+  --primary: #24705f;
+  --primary-hover: #1b5a4c;
+  --soft: #eaf3f0;
+  --green: #276a47;
+  --green-bg: #eef7f1;
+  --amber: #875710;
+  --amber-bg: #fff5e5;
+  --red: #b63536;
+  --radius: 10px;
+  --space: 24px;
+  --font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}

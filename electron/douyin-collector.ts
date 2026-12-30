@@ -439,6 +439,9 @@ export class DouyinCollector {
   private shop?: Shop;
   private lastShop?: Shop;
   private catalogue: ShopGoods[] = [];
+  disconnect() {
+    this.bridge.disconnect();
+  }
   get busy() {
     return !!this.controller;
   }
@@ -448,6 +451,7 @@ export class DouyinCollector {
     private decrypt: (shop: Shop) => Promise<string>,
     private emit: (state: CollectionState) => void,
     private validShop: (shop: Shop) => boolean,
+    private pages?: import('./page-agent').PageAgent,
   ) {}
   private update(patch: Partial<CollectionState>) {
     this.state = { ...this.state, ...patch };
@@ -991,6 +995,40 @@ export class DouyinCollector {
       product.skus = [{ spec: '默认规格', group: '', single: '', stock: '' }];
     return product;
   }
+  private async detailFor(goodsId: string): Promise<Detail> {
+    if (!/^[1-9]\d{2,24}$/.test(goodsId)) throw Error('抖店商品编号无效');
+    const read = async () => {
+      this.guard();
+      const raw = await this.bridge.eval<string>(
+        `(${previewDetail.toString()})(${JSON.stringify(goodsId)})`,
+        20000,
+      );
+      this.guard();
+      return raw ? (JSON.parse(raw) as Detail | null) : null;
+    };
+    const detail = await read();
+    if (!detail) throw Error('读不到抖店商品详情，请确认浏览器已登录对应抖店后台');
+    if (detail.product_id != null && String(detail.product_id) !== goodsId)
+      throw Error('抖店详情与所选商品编号不一致');
+    if (typeof detail.name === 'string' && detail.name.trim()) return detail;
+    if (this.pages?.enabled('shop')) {
+      const adapted = await this.pages.readDouyinRecord(
+        goodsId,
+        detail,
+        async () => {
+          await this.ensureShop();
+          return read();
+        },
+        this.controller!.signal,
+        () => this.guard(),
+      );
+      if (adapted) {
+        this.update({ message: '已用扩展脚本核对抖店原商品详情' });
+        return adapted as Detail;
+      }
+    }
+    throw Error('无法核对抖店原商品详情与编号，已停止读取');
+  }
   /** 供 MCP 隔离通道读取单件抖店在售商品完整详情（含类目、属性、SKU、图片），不影响桌面采集页状态。 */
   async readDetail(
     shop: Shop,
@@ -1005,12 +1043,7 @@ export class DouyinCollector {
       await this.ensureShop();
       this.guard();
       await fs.mkdir(this.cacheDirectory, { recursive: true });
-      const raw = await this.bridge.eval<string>(
-        `(${previewDetail.toString()})(${JSON.stringify(goodsId)})`,
-        20000,
-      );
-      const detail = raw ? (JSON.parse(raw) as Detail | null) : null;
-      if (!detail) throw Error('读不到抖店商品详情，请确认浏览器已登录对应抖店后台');
+      const detail = await this.detailFor(goodsId);
       this.guard();
       const good = this.catalogue.find((item) => item.goodsId === goodsId) || {
         goodsId,
@@ -1058,12 +1091,7 @@ export class DouyinCollector {
           total: picked.length,
         });
         try {
-          const raw = await this.bridge.eval<string>(
-            `(${previewDetail.toString()})(${JSON.stringify(good.goodsId)})`,
-            20000,
-          );
-          const detail = raw ? (JSON.parse(raw) as Detail | null) : null;
-          if (!detail) throw Error('读不到商品详情');
+          const detail = await this.detailFor(good.goodsId);
           this.guard();
           const product = await this.toProduct(good, detail);
           const bytes = await exportProductWorkbook(

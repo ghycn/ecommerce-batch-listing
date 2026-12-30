@@ -1,3 +1,4 @@
+import type { AgentBackend, AgentProvider, CliProfiles, CliInstallation } from './agent-backends';
 import type { PlatformId } from './platforms';
 import type { AccountKind } from './shop-account';
 
@@ -100,6 +101,14 @@ export type SandboxReport = {
 };
 
 export type Product = {
+  /** 跨平台搬运只保存来源类目文本。目标平台编号必须由后台实时解析。 */
+  transfer?: {
+    source: PlatformId | 'tmall' | 'local';
+    sourceId: string;
+    category: string;
+    automatic: boolean;
+    review?: string[];
+  };
   /** 采集来源：这条资料是从哪家店的哪个商品采来的（0.1.67 起用于去重与回填）。 */
   collectionSource?: { shopId: string; goodsId: string };
   id: string;
@@ -165,8 +174,8 @@ export type ShopLoginObservation = {
   checkedAt: string;
 };
 export type ShopBrowserProfile = {
-  provider: 'bitbrowser' | 'order-collector';
-  /** 比特窗口 ID 或订单采集目录的匿名标识。连接地址只能由主进程解析。 */
+  provider: 'bitbrowser' | 'order-collector' | 'pdd-local';
+  /** 比特窗口 ID、订单采集目录或独立拼多多窗口的匿名标识。连接地址只能由主进程解析。 */
   profileId: string;
   /** 比特浏览器窗口序号（用于界面展示，如 #3）。 */
   profileSeq?: number;
@@ -229,6 +238,10 @@ export type OrderShop = {
 export type OrderShopDirectory = {
   status: 'ready' | 'missing' | 'busy' | 'unavailable';
   collectorOffline?: boolean;
+  collectorLocked?: boolean;
+  canCheckSession?: boolean;
+  canBindLocalPdd?: boolean;
+  pendingPdd?: { id: string; name: string };
   shops: OrderShop[];
 };
 
@@ -297,6 +310,30 @@ export type CollectionState = {
   total: number;
   outputPath?: string;
   exportIds?: string[];
+};
+export type CollectionBatchShop = {
+  shopId: string;
+  shopName: string;
+  platform: PlatformId;
+  status: CollectionState['status'] | 'queued' | 'stopping';
+  message: string;
+  count: number;
+  completed: number;
+  total: number;
+  completeList: boolean;
+  goods?: Pick<ShopGoods, 'goodsId' | 'title' | 'price' | 'message' | 'status'>[];
+};
+export type CollectionBatchState = {
+  batchId: string;
+  revision: number;
+  limit: number;
+  active: boolean;
+  hasFolder: boolean;
+  shops: CollectionBatchShop[];
+};
+export type CollectionBatchExport = {
+  batchId: string;
+  selections: { shopId: string; ids: string[] }[];
 };
 export type ShopLoginStatus =
   | 'running'
@@ -387,7 +424,44 @@ export type StepTiming = {
   durationMs?: number;
   status: 'running' | 'done' | 'failed' | 'interrupted';
 };
+// 抖店「商品材料」保存前核对基准。图片以本地素材标识记录，无需存储签名地址。
+type DouyinChoice = { value_name: string; value_id: string };
+export type DouyinProps = Record<string, DouyinChoice[]>;
+export type DouyinMaterialPlan = {
+  title: string;
+  shopId: string;
+  leaf: string;
+  freight: string;
+  dimension: string;
+  props: DouyinProps;
+  main: string[];
+  detail: string[];
+  skus: { name: string; code: string; price: string; stock: number; image: string }[];
+};
+export type DouyinClassicPlan = {
+  shopId: string;
+  title: string;
+  leaf: string;
+  freight: string;
+  main: string[];
+  detail: string[];
+  props: DouyinProps;
+  spec: {
+    id: string;
+    name: string;
+    spec_values: { id: string; name: string; img_url?: string }[];
+    is_default: boolean;
+  }[];
+  rows: {
+    spec_detail_ids: string[];
+    price: string;
+    stock_info: { stock_num: number };
+    code?: string;
+  }[];
+};
 export type Task = {
+  webDraftOnly?: true;
+  webWarehouseOnly?: true;
   id: string;
   shopId: string;
   shopName: string;
@@ -401,6 +475,10 @@ export type Task = {
   /** 新建拼多多/抖店任务分别走 API；旧任务缺省时保留原执行方式。 */
   executionMode?: 'pdd_api' | 'douyin_api';
   apiDraft?: {
+    douyinMaterial?: DouyinMaterialPlan;
+    douyinClassic?: DouyinClassicPlan;
+    pddSpecs?: { template: number; parent: number; spec: number; value: string; image: string }[];
+    pddProperties?: { template: number; pid: number; ref: number; vid: number; value: string }[];
     createAttemptedAt?: string;
     commitId?: string;
     categoryId?: number;
@@ -430,7 +508,24 @@ export type Task = {
   runElapsedMs?: number;
   revision?: number;
   clearedAt?: string | null;
+  draftCleanup?: {
+    id: string;
+    name: string;
+    category: string;
+    lastModify: string;
+    state: 'backed_up' | 'pending' | 'removed' | 'uncertain';
+    at: string;
+    remainingHash: string;
+    backupHash: string;
+  };
+  taobaoDraftCategory?: string;
+  draftDefaults?: DraftDelivery;
+  draftAssistance?: { waitMs: number; requests: number; limited: boolean };
+  draftAttributes?: { id: string; name: string; value: string }[];
+  categoryMatch?: { path: string; via: 'exact' | 'leaf' | 'alias' | 'title' | 'history' | 'agent' };
   shopSnapshot?: {
+    mallId?: number;
+    userId?: number;
     name: string;
     account: string;
     updatedAt: string;
@@ -467,23 +562,33 @@ export type Task = {
 };
 export type TaskUpdate = Omit<Task, 'productSnapshot'>;
 export type AgentConfig = {
+  provider?: AgentProvider;
+  cli?: CliProfiles;
   baseUrl: string;
   model: string;
   keySaved: boolean;
   updatedAt?: string;
   autoAdaptNewCategory?: boolean;
   autoActivateVerified?: boolean;
+  autoCollect?: boolean;
+  pageScriptsOnly?: boolean;
+  autoLocate?: boolean;
   autoDiagnose?: boolean;
   autoReadPage?: boolean;
   autoRecover?: boolean;
 };
 export type AgentConfigInput = {
+  provider?: AgentProvider;
+  cli?: CliProfiles;
   baseUrl: string;
   model: string;
   apiKey: string;
   clearKey?: boolean;
   autoAdaptNewCategory?: boolean;
   autoActivateVerified?: boolean;
+  autoCollect?: boolean;
+  pageScriptsOnly?: boolean;
+  autoLocate?: boolean;
   autoDiagnose?: boolean;
   autoReadPage?: boolean;
   autoRecover?: boolean;
@@ -539,16 +644,67 @@ export type AgentDiagnosis = {
   sources: string[];
   tokens?: number;
   pageRequested: boolean;
+  pageAvailable?: boolean;
   trigger?: 'manual' | 'automatic';
   automaticAction?: 'resume' | 'readback';
+  script?: RecoveryScript;
   operations?: { name: string; ok: boolean; message: string; durationMs: number }[];
 };
+export type WebDraftBatch = {
+  products: Pick<Product, 'id' | 'savedAt'>[];
+  selections: { shopId: string; listingRule?: ShopListingRule | null }[];
+};
+export type WebDraftIssue = {
+  shopId: string;
+  shopName: string;
+  productId: string;
+  code: string;
+  kind: 'session' | 'unselected' | 'blocked' | 'duplicate' | 'verify' | 'resume' | 'paused';
+  reason: string;
+  taskId?: string;
+};
+export type DraftDelivery = {
+  shopId: string;
+  shopName: string;
+  productId: string;
+  code: string;
+  origin?: string;
+  freight?: string;
+};
+export type WebDraftPlan = {
+  defaults?: DraftDelivery[];
+  total: number;
+  ready: number;
+  issues: WebDraftIssue[];
+};
+export type WebDraftReport = WebDraftPlan & {
+  startedAt: string;
+  preparedMs: number;
+  taskIds: string[];
+};
+export type WebDraftStatus = {
+  cursor?: string;
+  incremental?: boolean;
+  tasks: Task[];
+  taskIds: string[];
+  active: boolean;
+  fatal: boolean;
+  draftOnly: boolean;
+  autoMakeRoom: boolean;
+  report?: WebDraftReport;
+  keepReport?: boolean;
+};
 export type Workspace = {
+  webDraftActive?: boolean;
+  webDraftSyncError?: string;
   products: Product[];
   shops: Shop[];
   tasks: Task[];
   version: string;
   encryptionAvailable: boolean;
+  webDraftReport?: WebDraftReport;
+  webDraftOnly?: boolean;
+  autoMakeRoom?: boolean;
 };
 export type ShopInput = {
   id?: string;
@@ -761,6 +917,12 @@ export interface DesktopApi {
     input: import('./product-links').LinkInput,
   ): Promise<import('./product-links').LinkItem>;
   cancelProductLink(): Promise<void>;
+  collectionBatchState(): Promise<CollectionBatchState>;
+  listCollectionBatch(shopIds: string[]): Promise<void>;
+  exportCollectionBatch(input: CollectionBatchExport): Promise<void>;
+  cancelCollectionBatch(shopId?: string): Promise<void>;
+  openCollectionBatchFolder(): Promise<void>;
+  onCollectionBatchChanged(listener: (state: CollectionBatchState) => void): () => void;
   collectionState(): Promise<CollectionState>;
   collectShop(shopId: string): Promise<CollectionState>;
   exportShopGoods(goodsIds: string[]): Promise<CollectionState | null>;
@@ -877,6 +1039,15 @@ export interface DesktopApi {
     attemptId?: string;
   }): Promise<ShopLoginResult>;
   onShopLoginChanged(listener: (result: ShopLoginResult) => void): () => void;
+  planWebDrafts?(input: WebDraftBatch): Promise<WebDraftPlan>;
+  draftBackup?(id: string): Promise<unknown>;
+  recheckWebDraft?(id: string): Promise<Workspace>;
+  setAutoDraftRoom?(enabled: boolean): Promise<Workspace>;
+  startWebDrafts?(
+    input: WebDraftBatch,
+    warehouse?: boolean,
+    skipBlocked?: boolean,
+  ): Promise<{ workspace: Workspace; taskIds: string[] }>;
   prepareTasks(input: {
     shopId: string;
     productIds: string[];
@@ -895,6 +1066,10 @@ export interface DesktopApi {
   /** 模板按平台区分：拼多多与天猫的发品表单字段不同，不能共用一份。 */
   downloadTemplate(kind?: 'blank' | 'example', platform?: PlatformId): Promise<boolean>;
   showDataFolder(): Promise<void>;
+  pageScripts(): Promise<PageScriptLibrary>;
+  updatePageScript(input: PageScriptChange): Promise<PageScriptLibrary>;
+  selectWebAgent?(input: AgentBackend): Promise<PageScriptLibrary>;
+  agentClis(): Promise<CliInstallation[]>;
   agentConfig(): Promise<AgentConfig>;
   saveAgentConfig(input: AgentConfigInput): Promise<AgentConfig>;
   testAgentConfig(input: AgentConfigInput): Promise<{ model: string; durationMs: number }>;
@@ -1176,3 +1351,58 @@ declare global {
     desktop: DesktopApi;
   }
 }
+
+export type RecoveryScript = {
+  id: string;
+  op: 'dismiss_notice' | 'wait_form_ready' | 'wait_uploads' | 'readback';
+  match: string;
+  replayed: boolean;
+};
+export type PageScriptStep = {
+  field: 'title' | 'main' | 'detail' | 'sourceCategory' | 'outerId' | 'record' | 'recovery';
+  op: 'readText' | 'readImages' | 'fillOriginal' | 'readRecord' | RecoveryScript['op'];
+  match: string;
+  also?: string[];
+};
+export type PageScriptVersion = { version: number; steps: PageScriptStep[] };
+export type PageRuleInfo = PageScriptVersion & {
+  id: string;
+  scope: 'link' | 'shop' | 'fill' | 'recovery';
+  platform: PlatformId | 'tmall';
+  host: string;
+  status: 'active' | 'invalid';
+  disabled: boolean;
+  pinned: boolean;
+  hits: number;
+  updatedAt: string;
+  history: PageScriptVersion[];
+};
+
+export type PageScriptChange = {
+  id: string;
+  version: number;
+  action: 'enable' | 'disable' | 'pin' | 'rollback' | 'unpin';
+};
+export type DraftLearningSummary = {
+  categoryMatch: boolean;
+  categoryMapping: boolean;
+  waitLimitMs: number;
+  shops: {
+    name: string;
+    platform: PlatformId;
+    active: number;
+    candidate: number;
+    verified: number;
+  }[];
+};
+export type PageScriptLibrary = {
+  draftLearning?: DraftLearningSummary;
+  lastIssue?: string;
+  webBackend?: AgentBackend;
+  rules: PageRuleInfo[];
+  stats: { modelCalls: number; reused: number; learned: number; errors: number };
+  collect: boolean;
+  locate: boolean;
+  recovery: boolean;
+  localOnly: boolean;
+};

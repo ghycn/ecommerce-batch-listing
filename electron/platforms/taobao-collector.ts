@@ -1,3 +1,4 @@
+import { usesBrowserLogin } from '../../src/domain';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -687,6 +688,9 @@ export class TaobaoCollector {
   private shop?: Shop;
   private shopChannel: TaobaoShopChannel = '';
   private preferredEditUrl = '';
+  disconnect() {
+    this.bridge.disconnect();
+  }
   get busy() {
     return !!this.controller;
   }
@@ -696,6 +700,7 @@ export class TaobaoCollector {
     private decrypt: (shop: Shop) => Promise<string>,
     private emit: (state: CollectionState) => void,
     private validShop: (shop: Shop) => boolean,
+    private pages?: import('../page-agent').PageAgent,
   ) {}
   private update(patch: Partial<CollectionState>) {
     this.state = { ...this.state, ...patch };
@@ -722,7 +727,7 @@ export class TaobaoCollector {
       this.decrypt,
       () => {},
       () => this.guard(),
-    ).run(shop, 'reuse');
+    ).run(shop, usesBrowserLogin(shop) ? 'check' : 'reuse');
   }
 
   /** 方案 B：从 CDP 网络抓包中提取千牛商品列表接口响应。 */
@@ -1095,6 +1100,7 @@ export class TaobaoCollector {
     let domRaw: Record<string, any> | null = null;
     let lastPageError = '';
     let prevFailedUrl = '';
+    let titleTried = false;
 
     for (let index = 0; index < candidates.length; index += 1) {
       const candidateUrl = candidates[index];
@@ -1130,6 +1136,32 @@ export class TaobaoCollector {
             }
             const net = await this.captureNetworkItem(goods.goodsId);
             if (net?.title) return { ...net, __fromNetwork: true };
+            if (!titleTried && Date.now() - navStartedAt >= 1600 && this.pages?.enabled('shop')) {
+              titleTried = true;
+              const title = await this.pages.readShop(
+                'taobao',
+                goods.goodsId,
+                goods.title,
+                this.bridge,
+                this.controller!.signal,
+                () => this.guard(),
+              );
+              if (title) {
+                const fresh = JSON.parse(await this.bridge.eval<string>(READ_ITEM));
+                const checked = normalizeTaobaoEditUrl(fresh.pageUrl);
+                if (
+                  !checked ||
+                  fresh.pageError ||
+                  (fresh.title && fresh.title !== title) ||
+                  !['itemId', 'id'].some(
+                    (k) => new URL(checked).searchParams.get(k) === goods.goodsId,
+                  )
+                )
+                  throw Error('淘宝编辑页已改变，无法确认原商品编号');
+                this.update({ message: 'Agent 扩展脚本已核对原商品标题，正在读取规格' });
+                return { ...fresh, title };
+              }
+            }
             return false;
           },
           waitTimeout,

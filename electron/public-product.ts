@@ -44,14 +44,21 @@ export async function collectLinkImages(
     return pending.get(url);
   };
   const variants: LinkItem['variants'] = (urls.variants || []).map(
-    ({ options, price, sourceId }) => ({ options, price, sourceId }),
+    ({ options, price, sourceId, sourceStock }) => ({
+      options,
+      price,
+      sourceId,
+      ...(sourceStock ? { sourceStock } : {}),
+    }),
   );
   const queue = [
-    ...urls.main.slice(0, 10),
-    ...urls.detail.slice(0, 50),
+    ...urls.main.slice(0, 60),
+    ...urls.detail.slice(0, 60),
     ...(urls.variants || []).map((s) => s.image || ''),
   ].filter(Boolean);
-  const jobs = [...new Set(queue)].slice(0, 100);
+  const jobs = [...new Set(queue)].slice(0, 520);
+  if (urls.main.length > 60 || urls.detail.length > 60)
+    warnings.push('来源相册超过 60 张，需核对图片取舍');
   let index = 0;
   await Promise.all(
     Array.from({ length: 3 }, async () => {
@@ -69,7 +76,7 @@ export async function collectLinkImages(
   const main = await group(urls.main),
     detail = await group(urls.detail);
   if (failed) warnings.push(failed + ' 张图片未能读取');
-  if (new Set(queue).size > 100) warnings.push('仅下载前 100 个图片链接，请核对缺图');
+  if (new Set(queue).size > jobs.length) warnings.push('部分图片未能读取，请核对缺图');
   if (!main.length) warnings.push('请补充主图');
   return { main, detail, variants, warnings, assets: [...assets.values()] };
 }

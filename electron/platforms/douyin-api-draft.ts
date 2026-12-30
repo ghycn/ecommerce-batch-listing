@@ -1,3 +1,10 @@
+import { categoryUnavailable, type CategoryRoute } from '../category-routing';
+import {
+  douyinMatrix,
+  remapDouyinMatrix,
+  verifyDouyinClassic,
+  type ClassicPlan,
+} from './douyin-web-matrix';
 import { douyinInstallation } from '../../src/domain';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +24,7 @@ import { resolveCategoryMapping } from './douyin-category';
 import { getDouyinCategoryPlugin, type DouyinCategoryPlugin } from './douyin-category-plugin';
 import { buildDouyinCapabilities, type DouyinCapabilities } from './douyin-capabilities';
 import { runSiteSave } from './douyin-site-save';
+import { runMaterialDraft, verifyMaterialForm, type FormValues } from './douyin-material-draft';
 import {
   type CategoryAttributeAgent,
   type CategoryFieldSpec,
@@ -777,6 +785,47 @@ export function mergeAdaptedDouyinAttributes(
   }
   return merged;
 }
+export async function resolveDyTransferCategory(
+  route: CategoryRoute,
+  read: (parent: string) => Promise<DyCategory[]>,
+) {
+  const path: string[] = [],
+    ids: string[] = [];
+  let parent = '0';
+  let last: DyCategory | undefined;
+  for (let depth = 0; depth <= 6; depth++) {
+    const list = await read(parent);
+    if (!Array.isArray(list)) categoryUnavailable([]);
+    if (!list.length) {
+      const full = path.join(' > ');
+      if (!last || last.is_leaf === false || !(await route.choose([full])))
+        categoryUnavailable([full]);
+      route.confirm(full);
+      return { ids, path, leaf: parent };
+    }
+    if (last?.is_leaf || depth === 6) categoryUnavailable(path);
+    const available = list.filter(
+      (c) =>
+        c &&
+        c.enable !== 0 &&
+        String(c.enable) !== '0' &&
+        (c.parent_cid == null || String(c.parent_cid) === parent) &&
+        /^[1-9]\d{0,19}$/.test(dyCatId(c)) &&
+        dyCatName(c).trim(),
+    );
+    const names = available.map((c) => dyCatName(c).trim());
+    const name = await route.next(names, path);
+    const matches = available.filter((c) => dyCatName(c).trim() === name);
+    if (!name || matches.length !== 1) categoryUnavailable(names);
+    last = matches[0];
+    parent = dyCatId(last);
+    if (ids.includes(parent)) categoryUnavailable(names);
+    ids.push(parent);
+    path.push(name);
+  }
+  categoryUnavailable(path);
+}
+
 export class DouyinApiDraft {
   /** 配置必须按 Shop.id 隔离：同一进程执行不同店铺时绝不复用上一家店的 profile。 */
   private profileCache = new Map<string, { profile: DouyinProfile; sources: string[] }>();
@@ -1839,6 +1888,7 @@ export class DouyinApiDraft {
     schema: DySchema;
     productId?: string;
     imageUrls: string[];
+    specImages?: Record<string, string>;
     storeInstallation?: {
       templateId?: string;
       skuProps?: Record<string, string>;
@@ -2071,13 +2121,8 @@ export class DouyinApiDraft {
       const hit = (s.options || []).find((o) => o.name === specName);
       return hit ? String(hit.value) : String(s.spec || cfg.sku.fallbackSpecName);
     };
-    const specValues = skus.map((s, i) => ({
-      id: String(now) + String(1000 + i),
-      name: valueOf(s),
-    }));
-    model.spec_detail = unified([
-      { id: String(now) + '2', is_default: true, name: specName, spec_values: specValues },
-    ]);
+    const matrix = douyinMatrix(skus, cfg.sku.fallbackSpecName, cfg.sku.maxDims, input.specImages);
+    model.spec_detail = unified(matrix.spec);
 
     const serviceProps = input.storeInstallation?.skuProps;
     // 乘用车轮胎尺寸按每条 SKU 的轮网直径自动分档（15及以下 / 16-17 / 18-19 / 20及以上）
@@ -2109,7 +2154,7 @@ export class DouyinApiDraft {
             channel_stock_num: null,
             promotion_stock_num: null,
           },
-          spec_detail_ids: [specValues[i].id],
+          spec_detail_ids: matrix.ids[i],
           spec_model_code: specCode,
           // 「商家编码 / ERP 编码」：页面这一列写的就是 SKU 行的 code（实测：在页面里手填后
           // 节点变成 sku_detail[0].code = 填的值）。Excel 来源是规格清单的「规格编码」列；
@@ -2227,10 +2272,52 @@ export class DouyinApiDraft {
     context: ExecutionContext,
     options: DouyinSaveRecoveryOptions = {},
   ): Promise<void> {
-    const p = t.productSnapshot;
+    // 运费与字段适配只作用于本次组包，保留原始商品快照用于去重和回查。
+    const p = t.webDraftOnly ? structuredClone(t.productSnapshot) : t.productSnapshot;
     if (!p) throw new ExecutionError('invalid_product', '任务里没有商品快照', 'edit_product');
-    const cfg = this.profile(shop);
+    const cfg = t.webDraftOnly ? structuredClone(this.profile(shop)) : this.profile(shop);
+    if (t.webDraftOnly && !t.saveAttemptedAt) {
+      if (
+        p.main.length < cfg.images.minMain ||
+        p.main.length > cfg.images.maxMain ||
+        p.detail.length > cfg.site.detail.max
+      )
+        throw new ExecutionError(
+          'invalid_product',
+          '抖店需 ' +
+            cfg.images.minMain +
+            ' 至 ' +
+            cfg.images.maxMain +
+            ' 张主图，详情图最多 ' +
+            cfg.site.detail.max +
+            ' 张，未裁剪图片',
+          'edit_product',
+          false,
+        );
+      const title = (cfg.title.prefix + p.title.trim() + cfg.title.suffix).trim();
+      if (title.length < cfg.title.min || title.length > cfg.title.max)
+        throw new ExecutionError(
+          'invalid_product',
+          '抖店标题需 ' + cfg.title.min + ' 至 ' + cfg.title.max + ' 个字符，未改写标题',
+          'edit_product',
+          false,
+        );
+      if (!p.skus.length || p.skus.length > cfg.sku.maxCount)
+        throw new ExecutionError(
+          'invalid_product',
+          '抖店 SKU 数量与店铺配置不符',
+          'edit_product',
+          false,
+        );
+    }
 
+    if (t.webDraftOnly && cfg.save.mode !== 'site')
+      throw new ExecutionError(
+        'platform_changed',
+        '网页仅允许通过抖店页面保存草稿',
+        'inspect_form',
+        true,
+      );
     // 属性补全：标题/规格串里能确定的（型号/规格/扁平比/轮网直径/负荷指数/速度级别）自动填，
     // 人工在 Excel 里写的值永远优先；attributes.derive=false 可整体关掉。
     // Excel 侧 attributes 既可能是 {名称:值} 也可能是 importer 给的 [{name,value}]，这里统一成对象。
@@ -2267,13 +2354,39 @@ export class DouyinApiDraft {
         `类目映射配置重复：${mapping.candidates.join('、')}`,
         'edit_product',
       );
-    const categoryPath = mapping.ok ? mapping.mapping.targetPath : originalCategoryPath;
+    let categoryPath = mapping.ok ? mapping.mapping.targetPath : originalCategoryPath;
     const plugin: DouyinCategoryPlugin = getDouyinCategoryPlugin(
       mapping.ok ? mapping.mapping.plugin : 'generic',
     );
     let categoryIds: string[] = [];
     const leaf = await context.step('resources', async () => {
-      const resolved = await this.resolveCategory(shop, context, categoryPath);
+      const route = context.categoryRoute;
+      const automatic =
+        route?.automatic && !mapping.ok
+          ? await resolveDyTransferCategory(route, async (parent) => {
+              const { value } = await this.request<{ data?: DyCategory[] }>(
+                this.url(shop, 'categories', parent),
+                'GET',
+                undefined,
+                shop,
+                context,
+              );
+              if (!Array.isArray(value?.data)) categoryUnavailable([]);
+              return value.data;
+            })
+          : undefined;
+      if (automatic) {
+        categoryPath = automatic.path;
+        if (cfg.category.pinnedLeafId && String(cfg.category.pinnedLeafId) !== automatic.leaf)
+          throw new ExecutionError(
+            'invalid_product',
+            '目标类目与本店已配置的类目编号不一致',
+            'edit_product',
+            false,
+          );
+      }
+      const resolved = automatic || (await this.resolveCategory(shop, context, categoryPath));
+      if (route && !automatic && !mapping.ok) route.confirm(categoryPath.join(' > '));
       if (
         mapping.ok &&
         mapping.mapping.expectedLeafId &&
@@ -2304,6 +2417,24 @@ export class DouyinApiDraft {
       {},
       `类目能力：叶子 ${leaf}，插件 ${plugin.id}，属性 ${capabilities.attributes.length} 项，安装 ${capabilities.installation}`,
     );
+    if (t.webDraftOnly) {
+      // 未单独设限时，网页版支持两个维度；店铺配置和类目明示上限优先。
+      if (!this.profileSources.length && schema.model.spec_detail) cfg.sku.maxDims = 2;
+      const declared = Number(schema.model.spec_detail?.additions?.max_spec_dimensions);
+      if (Number.isInteger(declared) && declared > 0)
+        cfg.sku.maxDims = Math.min(cfg.sku.maxDims, declared);
+      douyinMatrix(p.skus, cfg.sku.fallbackSpecName, cfg.sku.maxDims);
+      if (
+        schema.model.spec_detail?.additions?.all_spec_pic_required === true &&
+        p.skus.some((s) => !s.image)
+      )
+        throw new ExecutionError(
+          'invalid_product',
+          '该抖店类目要求每款都提供规格图，请补齐后继续',
+          'edit_product',
+          false,
+        );
+    }
     const derived = plugin.deriveAttributes({ product: p, profile: cfg });
     p.attributes = { ...derived, ...manual } as unknown as typeof p.attributes;
     let adaptedRecipe: CategoryRecipe | undefined;
@@ -2333,6 +2464,76 @@ export class DouyinApiDraft {
         );
       }
     }
+    context.guard();
+    // 网页新版“商品材料”在一次上传中处理主图、详情，再按款式绑定规格图。
+    // 只处理同一规格维度的本地图片，保留其他类目及桌面配置原有路径。
+    if (
+      t.webDraftOnly &&
+      !t.webWarehouseOnly &&
+      cfg.save.mode === 'site' &&
+      p.skus.every((s) => s.image && s.options?.length === 1) &&
+      schema.model.spec_detail?.additions?.all_spec_pic_required === true &&
+      !douyinInstallation(p) &&
+      !p.whiteBg?.length &&
+      !p.threeToFour?.length &&
+      !p.shortTitle &&
+      !p.services?.sevenDay &&
+      p.skus.length &&
+      p.detail.length &&
+      [...p.main, ...p.detail].every((ref) => p.images[ref]?.id)
+    ) {
+      if (
+        p.skus.length > cfg.sku.maxCount ||
+        p.main.length < cfg.images.minMain ||
+        p.main.length > cfg.images.maxMain ||
+        p.detail.length > cfg.site.detail.max
+      )
+        throw new ExecutionError(
+          'invalid_product',
+          `抖店需要 ${cfg.images.minMain}～${cfg.images.maxMain} 张主图，详情最多 ${cfg.site.detail.max} 张，规格最多 ${cfg.sku.maxCount} 个`,
+          'edit_product',
+        );
+      for (const sku of p.skus) {
+        this.stockOf(sku, cfg, p.title);
+        this.priceOf(sku, cfg);
+      }
+      const input = this.freightInput(p);
+      let freightId: string | undefined;
+      if (input) {
+        const freightOptions = await this.freightOptions(shop, context);
+        const hits = freightOptions.filter((f) => f.label === input || f.value === input);
+        if (hits.length !== 1)
+          throw new ExecutionError(
+            'invalid_product',
+            '未找到唯一运费模板「' + input + '」',
+            'edit_product',
+          );
+        freightId = hits[0].value;
+      }
+      const productId = await runMaterialDraft({
+        bridge: this.bridge,
+        directory: this.directory,
+        task: t,
+        shop,
+        context,
+        leaf,
+        schema,
+        attributes: p.attributes as unknown as Record<string, string>,
+        freightId,
+        checkIdentity: this.checkIdentity,
+      });
+      if (productId) {
+        patch({ productId });
+        context.patch({ goodsId: productId }, '抖店已确认保存草稿，正在按编号读回');
+        await this.readbackWithRetry(t, shop, context, productId, {
+          readbackRetries: 1,
+          ...options,
+        });
+        if (adaptedRecipe && adaptedRecipe.status === 'candidate')
+          this.categoryAgent?.markVerified('douyin', leaf, adaptedRecipe);
+        return;
+      }
+    }
     // 品牌业务 ID 是 schema 约束的一部分；在上传任何素材前先解析，
     // 避免空候选、歧义候选或未授权品牌留下无用的线上上传物。
     this.buildProperties(schema, (p.attributes || {}) as Record<string, string>, cfg, p.brand);
@@ -2340,6 +2541,31 @@ export class DouyinApiDraft {
     const imageUrls: string[] = await context.step('images', () =>
       this.uploadImages(p, context, shop),
     );
+    const specImages: Record<string, string> = Object.create(null);
+    if (t.webDraftOnly) {
+      const source = [...p.main, ...p.detail];
+      const uploaded = new Map(source.map((ref, index) => [p.images[ref]?.id, imageUrls[index]]));
+      const refs = [...new Set(p.skus.map((s) => s.image).filter((r): r is string => !!r))];
+      const pending = [
+        ...new Map(
+          refs
+            .filter((ref) => !uploaded.has(p.images[ref]?.id))
+            .map((ref) => [p.images[ref]?.id, ref]),
+        ).values(),
+      ];
+      if (pending.length) {
+        const urls = await context.step(
+          '按款上传抖店规格图',
+          () => this.uploadExtra(pending, p, context, shop),
+          'images',
+        );
+        if (urls.length !== pending.length)
+          throw new ExecutionError('upload_uncertain', '抖店规格图回执数量不符', 'inspect_form');
+        pending.forEach((ref, i) => uploaded.set(p.images[ref]?.id, urls[i]));
+      }
+      for (const ref of refs) specImages[ref] = uploaded.get(p.images[ref]?.id) || '';
+      douyinMatrix(p.skus, cfg.sku.fallbackSpecName, cfg.sku.maxDims, specImages);
+    }
     // 把本次上传结果按原图槽位落盘，读回时才能按 URL/顺序核对主图和详情。
     const imageRefs = [...(p.main || []), ...(p.detail || [])];
     if (imageRefs.length === imageUrls.length) {
@@ -2485,6 +2711,7 @@ export class DouyinApiDraft {
         schema,
         productId: t.apiDraft?.productId,
         imageUrls,
+        specImages: t.webDraftOnly ? specImages : undefined,
         storeInstallation: installation,
       }),
     );
@@ -2747,11 +2974,42 @@ export class DouyinApiDraft {
       : [];
     // 「7天无理由退货」资料里填了才覆盖 after_sale，没填就交给站点默认
     const afterSale = this.afterSaleValue(p.services?.sevenDay, cfg);
+    const webPlan: ClassicPlan | undefined = t.webDraftOnly
+      ? {
+          shopId: DouyinApiDraft.boundShopId(shop),
+          leaf: String(t.apiDraft?.categoryId || ''),
+          title: String(model.title?.value || ''),
+          freight: String(freightId || ''),
+          props,
+          main: imageUrls.slice(0, p.main.length),
+          detail: imageUrls.slice(p.main.length),
+          rows: model.sku_detail?.value as ClassicPlan['rows'],
+          spec: model.spec_detail?.value as ClassicPlan['spec'],
+        }
+      : undefined;
+    if (webPlan) {
+      if (
+        !webPlan.leaf ||
+        !webPlan.freight ||
+        webPlan.detail.length !== p.detail.length ||
+        webPlan.main.length !== p.main.length
+      )
+        throw new ExecutionError(
+          'invalid_product',
+          '抖店目标类目、运费或图片未能核对',
+          'edit_product',
+          false,
+        );
+      context.patch({
+        apiDraft: { ...t.apiDraft, douyinClassic: webPlan, freightId: Number(freightId) },
+      });
+    }
     const siteSaved = await context.step('save', async () =>
       runSiteSave({
         bridge: this.bridge,
         profile: cfg,
         seedImagePath,
+        webPlan,
         model,
         imageUrls,
         // 主图只取「main」那一部分，剩下的算详情图（否则 pic 会把详情图也吸进去）
@@ -2764,7 +3022,9 @@ export class DouyinApiDraft {
         shortTitle: (p as { shortTitle?: string }).shortTitle,
         threeToFour: threeUrls,
         whiteImage: whiteUrls[0],
-        sale: (p as { sale?: Record<string, unknown> }).sale,
+        sale: webPlan
+          ? { ...p.sale, start_sale_type: '1' }
+          : (p as { sale?: Record<string, unknown> }).sale,
         fields: {
           ...((p as { fields?: Record<string, unknown> }).fields || {}),
           ...(afterSale ? { after_sale: afterSale } : {}),
@@ -2777,7 +3037,11 @@ export class DouyinApiDraft {
         // 只有真正走到“即将点保存”这一边界才落意图；导航/注入失败仍可安全重填。
         beforeSave: () => context.patch({ saveAttemptedAt: new Date().toISOString() }),
         // 每次真正 saveGoods 前都复核店铺，防止第一次失败后浏览器被切到另一家店。
-        beforeEachSave: () => this.checkIdentity(),
+        beforeEachSave: async () => {
+          context.guard();
+          await this.checkIdentity();
+          context.guard();
+        },
         log: (msg) => {
           context.patch({}, msg);
           // 站内分阶段日志必须能落地，否则没法排查「保存为什么 27 秒」
@@ -3113,6 +3377,50 @@ export class DouyinApiDraft {
           schemaNote = '编辑态 getSchema 不可用';
         }
       } else schemaNote = '没有目标叶子 ID，未请求编辑态 getSchema';
+      const classic = t.apiDraft?.douyinClassic;
+      if (classic) {
+        const edit = sources.find((s) => s.source === 'getSchema')?.data;
+        if (!edit)
+          throw new ExecutionError(
+            'save_uncertain',
+            '未获取到抖店草稿编辑资料，请只读回查原编号',
+            'readback',
+          );
+        const values = Object.fromEntries(Object.entries(edit).map(([k, v]) => [k, unwrap(v)]));
+        const mismatch =
+          classic.shopId !== String(shop.douyinShopId)
+            ? '草稿所属店铺与任务不同'
+            : verifyDouyinClassic(values, classic, remapDouyinMatrix);
+        record(
+          'classic_form',
+          mismatch ? 'failed' : 'passed',
+          mismatch ||
+            '已逐项核对抖店标题、类目、属性、主图、详情顺序、SKU 图片、价格库存及下架选项',
+        );
+      }
+      const material = t.apiDraft?.douyinMaterial;
+      if (material) {
+        const edit = sources.find((s) => s.source === 'getSchema')?.data;
+        if (!edit)
+          throw new ExecutionError(
+            'save_uncertain',
+            '未获取到对应的抖店编辑资料，请按原编号重新核对',
+            'readback',
+          );
+        const v = Object.fromEntries(
+          Object.entries(edit).map(([key, value]) => [key, unwrap(value)]),
+        ) as FormValues;
+        const mismatch =
+          material.shopId !== String(shop.douyinShopId)
+            ? '草稿所属店铺与任务不同'
+            : verifyMaterialForm(v, material);
+        record(
+          'material_form',
+          mismatch ? 'failed' : 'passed',
+          mismatch ||
+            `已核对品牌、类目属性、下架状态、运费、${material.main.length} 张主图、${material.skus.length} 款规格图和价格库存、${material.detail.length} 张详情图顺序`,
+        );
+      }
       const values = (keys: string[]) =>
         sources.flatMap(({ source, data }) =>
           keys
@@ -3345,7 +3653,17 @@ export class DouyinApiDraft {
           return url && /^https?:\/\//i.test(url) ? url : '';
         });
       // 站点会把图片地址换成带签名/参数的 CDN 形式，比原串会把「同一张图」判成不一致。
-      const stripQuery = (u: string) => u.trim().split('#')[0].split('?')[0];
+      // 同一份抖店素材在预览、编辑页和规格图中可能由不同的 CDN 分片返回。
+      // 只归一化已知素材域名中的编号，完整资源路径和图片位置仍逐张比较。
+      const stripQuery = (u: string) =>
+        u
+          .trim()
+          .split('#')[0]
+          .split('?')[0]
+          .replace(
+            /^https:\/\/p\d+-aio\.ecombdimg\.com\/obj\/ecom-shop-material\//i,
+            'https://p-aio.ecombdimg.com/obj/ecom-shop-material/',
+          );
       const compareImages =
         (mode: 'strict' | 'contains') =>
         (a: unknown, b: unknown): boolean | null => {

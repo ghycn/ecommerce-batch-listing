@@ -1,3 +1,4 @@
+import { categoryUnavailable, type CategoryRoute } from '../category-routing';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserBridge } from '../browser-bridge';
@@ -5,6 +6,7 @@ import { ExecutionError, type ExecutionContext } from '../execution';
 import { validateLocalImageFiles } from '../importer';
 import { isRecord, pddCategoryLeaf, pddCategorySegments } from './pdd-page-scripts';
 import { PDD_ANCHOR_READ, PDD_LOGIN_MATCH } from './pdd-identity';
+import { LOGIN_STATE } from './pdd-login';
 import type { CategoryPropertySpec, Product, Shop, Task, BackendCheck } from '../../src/types';
 import { rimDiameterLabel } from '../../src/pdd-rim';
 import {
@@ -113,9 +115,18 @@ type GuardState = {
   structure?: { logoutDomPresent?: boolean; logoutTextPresent?: boolean };
   anchor?: unknown;
 };
-type GuardShop = { name: string; account: string; mallId?: number; userId?: number };
+type GuardShop = {
+  strict?: boolean;
+  name: string;
+  account: string;
+  mallId?: number;
+  userId?: number;
+};
 // 带绑定的整数进页面，页面守卫就能先比编号、再退回文字。
 const guardShop = (shop: Shop): GuardShop => ({
+  strict:
+    shop.browserProfile?.provider === 'order-collector' ||
+    shop.browserProfile?.provider === 'pdd-local',
   name: shop.name,
   account: shop.account,
   mallId: shop.mallId,
@@ -576,6 +587,30 @@ function matchCategoryByHint(
   return matched.length === 1 ? matched : candidates;
 }
 
+export async function resolvePddTransferCategory(value: unknown, route: CategoryRoute) {
+  const raw = rows(record(value, '类目').cat_info_v2_lists, '类目');
+  const options = [
+    ...new Map(
+      raw
+        .filter((r) => r.optional === true)
+        .map(
+          (r) =>
+            [
+              JSON.stringify([1, 2, 3, 4].map((i) => [r['cat_id_' + i], r['cat_name_' + i]])),
+              r,
+            ] as const,
+        ),
+    ).values(),
+  ];
+  const paths = options.map((c) => catPathNames(c).join(' > '));
+  const chosen = await route.choose(paths);
+  if (!chosen) categoryUnavailable(paths);
+  const result = apiCategory({ cat_info_v2_lists: [options[chosen.index]] }, chosen.path);
+  const actual = result.cats.map((c) => c.cat_name).join(' > ');
+  if (!result.id || actual !== chosen.path) categoryUnavailable(paths);
+  route.confirm(actual);
+  return result;
+}
 export function apiCategory(
   value: unknown,
   category: string,
@@ -1218,6 +1253,15 @@ async function pageApi(
     structure: { logoutTextPresent: logout },
     anchor,
   };
+  if (
+    input.shop.strict &&
+    (!anchor ||
+      !input.shop.mallId ||
+      !input.shop.userId ||
+      (anchor as GuardShop).mallId !== input.shop.mallId ||
+      (anchor as GuardShop).userId !== input.shop.userId)
+  )
+    return { ok: false, identity: true };
   if (!matchesLogin(state, input.shop)) return { ok: false, identity: true };
   const sdk = (
     window as unknown as {
@@ -1234,8 +1278,9 @@ async function pageApi(
 async function pageUpload(
   input: { data: string; name: string; mime: string; shop: GuardShop },
   matchesLogin: (state: GuardState, shop: GuardShop) => boolean,
-  anchor: unknown,
+  readIdentity: () => GuardShop | null,
 ) {
+  const anchor = readIdentity();
   const header = (document.querySelector('header') ||
     document.querySelector('[role=banner]')) as HTMLElement | null;
   const names = (header?.innerText || '').split('\n').map((s) => s.trim());
@@ -1250,6 +1295,15 @@ async function pageUpload(
     structure: { logoutTextPresent: logout },
     anchor,
   };
+  if (
+    input.shop.strict &&
+    (!anchor ||
+      !input.shop.mallId ||
+      !input.shop.userId ||
+      (anchor as GuardShop).mallId !== input.shop.mallId ||
+      (anchor as GuardShop).userId !== input.shop.userId)
+  )
+    return { ok: false, identity: true };
   if (!matchesLogin(state, input.shop)) return { ok: false, identity: true };
   const sdk = (
     window as unknown as { __mms: { fetch: { post: (...args: unknown[]) => Promise<unknown> } } }
@@ -1259,6 +1313,12 @@ async function pageUpload(
       bucket_tag: 'pdd_mms',
     })) as { signature?: string };
     if (!signature?.signature) return { ok: false };
+    // 取得上传凭据期间可能出现验证页或操作员切换，发图前再核验一次。
+    if (input.shop.strict) {
+      const current = readIdentity();
+      if (!current || current.mallId !== input.shop.mallId || current.userId !== input.shop.userId)
+        return { ok: false, identity: true };
+    }
     const bytes = Uint8Array.from(atob(input.data), (c) => c.charCodeAt(0)),
       form = new FormData();
     form.append('upload_sign', signature.signature);
@@ -1275,6 +1335,14 @@ async function pageUpload(
 }
 
 // 页面里没有主进程的作用域，核对函数要随脚本一起注入。
+function pddRequestAnchor(shop: Shop) {
+  if (!guardShop(shop).strict) return PDD_ANCHOR_READ;
+  return (
+    '((s)=>s.trusted&&s.signedIn&&!s.form&&!s.loginPage&&!s.challenge&&!s.rejected?s.anchor:null)(' +
+    LOGIN_STATE +
+    ')'
+  );
+}
 export function pageApiScript(
   input: { route: string; method: 'get' | 'post'; body: unknown },
   shop: Shop,
@@ -1287,7 +1355,7 @@ export function pageApiScript(
     ',' +
     PDD_LOGIN_MATCH +
     ',' +
-    PDD_ANCHOR_READ +
+    pddRequestAnchor(shop) +
     ')'
   );
 }
@@ -1303,7 +1371,8 @@ export function pageUploadScript(
     ',' +
     PDD_LOGIN_MATCH +
     ',' +
-    PDD_ANCHOR_READ +
+    '()=>' +
+    pddRequestAnchor(shop) +
     ')'
   );
 }
@@ -1446,13 +1515,50 @@ export function resolveSpecParent(
   changed('规格类型未唯一确认：' + optionName);
 }
 
+// 一张平台色卡会同时影响多个尺码。若来源为同一颜色提供了不同图片，不能擅选第一款。
+export function pddSpecPicture(p: Product, name: string, value: string) {
+  const images = new Map<string, string>();
+  for (const sku of p.skus) {
+    if (!sku.image || !sku.options?.some((o) => o.name === name && o.value === value)) continue;
+    const asset = p.images[sku.image]?.id;
+    if (!asset)
+      throw new ExecutionError('invalid_product', '规格图片未匹配：' + value, 'edit_product');
+    if (!images.has(asset)) images.set(asset, sku.image);
+  }
+  if (images.size > 1)
+    throw new ExecutionError(
+      'invalid_product',
+      '同一规格选项「' + name + ' · ' + value + '」绑定了不同图片，请核对各款规格图',
+      'edit_product',
+    );
+  return images.values().next().value;
+}
 export function apiSpecModuleMatches(
   p: Product,
   template: Row,
   specAliases?: Record<string, string>,
+  proof?: NonNullable<Task['apiDraft']>['pddSpecs'],
 ): boolean {
   const specModule = parseSpecModule(template);
-  if (!specModule) return true;
+  if (!specModule) return !proof?.length;
+  if (proof?.length) {
+    for (const key of new Set(proof.map((v) => v.template))) {
+      const prop = specModule.properties.find((x) => x.id === key);
+      if (!prop || !Array.isArray(prop.goods_properties)) return false;
+      const expected = proof.filter((v) => v.template === key);
+      const saved = prop.goods_properties.filter(isRecord);
+      if (saved.length !== expected.length) return false;
+      for (const item of expected) {
+        const matches = saved.filter(
+          (row) =>
+            row.parent_spec_id === item.parent &&
+            row.spec_id === item.spec &&
+            String(row.v_value || row.value || '') === item.value,
+        );
+        if (matches.length !== 1 || (item.image && matches[0].img_url !== item.image)) return false;
+      }
+    }
+  }
   const allNames = (p.skus[0]?.options || []).map((o) => o.name);
   const expectedByProp = new Map<number, Set<string>>();
   for (const s of p.skus) {
@@ -1519,6 +1625,44 @@ export function apiSkuMatches(
   return true;
 }
 
+type PddPropertyProof = NonNullable<NonNullable<Task['apiDraft']>['pddProperties']>;
+// 将保存时已核准的属性记录在本机任务里。后续回查不依赖脚本库是否升级或更改。
+export function pddPropertyProof(properties: Row[]): PddPropertyProof {
+  return properties.map((prop) => {
+    const vid = prop.vid === 0 ? 0 : id(prop.vid);
+    const value = vid ? prop.content : prop.value;
+    if (typeof value !== 'string' || !value.trim()) changed('提交属性缺少具体值');
+    return {
+      template: id(prop.template_pid),
+      pid: id(prop.pid),
+      ref: id(prop.ref_pid),
+      vid,
+      value,
+    };
+  });
+}
+export function pddPropertiesMatch(proof: PddPropertyProof, template: Row): boolean {
+  const { all, topLevel } = collectTemplateProperties(template);
+  if (topLevel.some((item) => item.required === true && !proof.some((p) => p.template === item.id)))
+    return false;
+  for (const key of new Set(proof.map((p) => p.template))) {
+    const prop = all.find((p) => p.id === key);
+    if (!prop || !Array.isArray(prop.goods_properties)) return false;
+    const actual = [...prop.goods_properties];
+    const group = proof.filter((p) => p.template === key);
+    if (actual.length !== group.length) return false;
+    for (const p of group) {
+      if (prop.pid !== p.pid || prop.ref_pid !== p.ref) return false;
+      const index = actual.findIndex(
+        (v) => v?.vid === p.vid && (v.v_value || v.value || '') === p.value,
+      );
+      if (index < 0) return false;
+      actual.splice(index, 1);
+    }
+  }
+  return true;
+}
+
 export function applyAdaptedPddProduct(
   p: Product,
   template: Row,
@@ -1532,8 +1676,8 @@ export function applyAdaptedPddProduct(
   const aliases = recipe?.fieldAliases || {};
 
   const resolveLegacy = (label: string, original: string): string => {
+    if (validNames.has(label)) return resolvedAttrs[label] || original || '';
     if (!original) return '';
-    if (validNames.has(label)) return resolvedAttrs[label] || original;
     if (aliases[label] && validNames.has(aliases[label])) return '';
     return original;
   };
@@ -1684,15 +1828,14 @@ export class PddApiDraft {
       },
       'resources',
     );
-    const category = apiCategory(
-      await request(
-        '/vodka/v2/mms/search/categories/v2',
-        { keyword: pddCategoryLeaf(p.category) },
-        'get',
-      ),
-      p.category,
-      { title: p.title, audience: p.audience },
-    );
+    const route = context.categoryRoute;
+    const keyword =
+      pddCategoryLeaf(route?.query || p.category) || (route?.automatic ? p.title.trim() : '');
+    if (!keyword) categoryUnavailable([]);
+    const options = await request('/vodka/v2/mms/search/categories/v2', { keyword }, 'get');
+    const category = route
+      ? await resolvePddTransferCategory(options, route)
+      : apiCategory(options, p.category, { title: p.title, audience: p.audience });
     if (t.apiDraft?.categoryId && t.apiDraft.categoryId !== category.id)
       throw new ExecutionError('form_lost', '原API任务类目已变化，未重新分配编号', 'inspect_form');
     patch({ categoryId: category.id });
@@ -1826,6 +1969,8 @@ export class PddApiDraft {
               ? matchSpecModuleProperty(specModule, option.name, allOptionNames)
               : null;
             if (matchedProp) {
+              if (t.webDraftOnly && matchedProp.upload_pic)
+                pddSpecPicture(p, option.name, option.value);
               const parentId = matchedProp.spec_id;
               const parentName = matchedProp.name_alias;
               if (parentName !== option.name) specAliases[option.name] = parentName;
@@ -2208,7 +2353,25 @@ export class PddApiDraft {
         await this.checkIdentity();
         context.guard();
         context.patch(
-          { saveAttemptedAt: new Date().toISOString(), phase: 'API保存草稿' },
+          {
+            saveAttemptedAt: new Date().toISOString(),
+            phase: 'API保存草稿',
+            ...(t.webDraftOnly
+              ? {
+                  apiDraft: {
+                    ...t.apiDraft,
+                    pddProperties: pddPropertyProof(properties),
+                    pddSpecs: specModuleProperties.map((row) => ({
+                      template: id(row.template_pid),
+                      parent: id(row.parent_spec_id),
+                      spec: id(row.spec_id),
+                      value: String(row.value),
+                      image: String(row.img_url || ''),
+                    })),
+                  },
+                }
+              : {}),
+          },
           '已记录API保存意图，结果不明时仅回查原编号',
         );
         const rich = await request(DECORATION + 'save', {
@@ -2278,31 +2441,41 @@ export class PddApiDraft {
           '保存属性',
         );
         const rich = record(await request(DECORATION + 'query/V2', ids), '保存详情');
-        let expectedProduct = expectedProductOverride || p;
-        if (!expectedProductOverride && this.categoryAgent) {
-          const cachedRecipe = this.categoryAgent.getStore().get('pdd', String(state.categoryId));
-          if (cachedRecipe?.status === 'active') {
-            const local = applyCategoryRecipe(p, schemaFieldsFromPdd(template), cachedRecipe);
-            if (local.appliedRules.length) {
-              expectedProduct = applyAdaptedPddProduct(p, template, local.attributes, cachedRecipe);
+        let attrs: boolean;
+        if (t.webDraftOnly && state.pddProperties) {
+          attrs = pddPropertiesMatch(state.pddProperties, template);
+        } else {
+          let expectedProduct = expectedProductOverride || p;
+          if (!expectedProductOverride && this.categoryAgent) {
+            const cachedRecipe = this.categoryAgent.getStore().get('pdd', String(state.categoryId));
+            if (cachedRecipe?.status === 'active') {
+              const local = applyCategoryRecipe(p, schemaFieldsFromPdd(template), cachedRecipe);
+              if (local.appliedRules.length) {
+                expectedProduct = applyAdaptedPddProduct(
+                  p,
+                  template,
+                  local.attributes,
+                  cachedRecipe,
+                );
+              }
             }
           }
+          const expected = apiProperties(expectedProduct, template);
+          const { all: props } = collectTemplateProperties(template);
+          attrs = expected.every((x) =>
+            props.some(
+              (a) =>
+                a.id === x.template_pid &&
+                rows(a.goods_properties, '已选属性').some(
+                  (v) =>
+                    v.vid === x.vid &&
+                    (x.vid === 0
+                      ? (v.v_value || v.value || '') === (x.value || x.content)
+                      : v.v_value === x.content),
+                ),
+            ),
+          );
         }
-        const expected = apiProperties(expectedProduct, template);
-        const { all: props } = collectTemplateProperties(template);
-        const attrs = expected.every((x) =>
-          props.some(
-            (a) =>
-              a.id === x.template_pid &&
-              rows(a.goods_properties, '已选属性').some(
-                (v) =>
-                  v.vid === x.vid &&
-                  (x.vid === 0
-                    ? (v.v_value || v.value || '') === (x.value || x.content)
-                    : v.v_value === x.content),
-              ),
-          ),
-        );
         const images = rows(d.galleries, '保存图片');
         const imageMatch = (type: number, keys: string[]) => {
           const actual = images.filter((g) => g.type === type);
@@ -2323,7 +2496,7 @@ export class PddApiDraft {
           [
             'skus',
             apiSkuMatches(p, d.sku, state.uploads!, state.specAliases) &&
-              apiSpecModuleMatches(p, template, state.specAliases),
+              apiSpecModuleMatches(p, template, state.specAliases, state.pddSpecs),
             '规格、价格、库存、编码及规格图',
           ],
           [

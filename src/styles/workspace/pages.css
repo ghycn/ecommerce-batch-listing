@@ -1,0 +1,234 @@
+/* ==========================================================================
+   全站其余页面精修：店铺商品采集、执行记录、隔离测试、编辑与连接弹窗
+   ========================================================================== */
+
+/* 1. 店铺商品采集：与商品资料页统一字号、控件高度与卡片质感 */
+.collection-heading h1 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.collection-format {
+  padding: 5px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--l1);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.collection-controls {
+  padding: 16px 20px;
+  gap: 14px;
+  background: #fafbfc;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.collection-source-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.collection-shop-field select {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border-color: var(--rule);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+.collection-list-heading {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.collection-list-title h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.collection-search {
+  width: 260px;
+  height: var(--ctl);
+}
+
+.collection-empty-symbol {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.collection-table th {
+  height: 38px;
+  background: #f8f9fb;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+/* 2. 执行记录：工具栏对齐、卡片化记录行与清晰状态层级 */
+.records-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 10px;
+}
+
+.records-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.records-hint {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.records-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-row {
+  background: var(--l1);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 140ms var(--ease);
+}
+
+.task-row:hover {
+  border-color: #cfd6e0;
+}
+
+.task-symbol {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: var(--l2);
+  color: var(--ink-2);
+}
+
+.task-detail h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.task-detail p {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* 3. 隔离测试：对齐设置页骨架 + 真店联调独立操作栏 */
+.settings.sandbox {
+  max-width: 1000px;
+}
+
+.sandbox-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px 20px 16px 72px;
+  border-top: 1px solid var(--rule-soft);
+  background: #fafbfc;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.sandbox-live-bar select {
+  min-width: 240px;
+  height: var(--ctl);
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--l1);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.sandbox-live-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sandbox-card-pad {
+  margin: 0 20px 16px;
+}
+
+@media (max-width: 900px) {
+  .sandbox-live-bar {
+    padding-left: 20px;
+  }
+}
+
+/* 4. 浏览器连接弹窗 & 编辑商品资料弹窗统一质感 */
+.browser-connection-state {
+  padding: 16px 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: #f8f9fb;
+}
+
+.browser-connection-state.connected {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+
+.browser-connection-state.connected > svg {
+  color: var(--brand);
+}
+
+.product-editor-modal .recognition-list {
+  background: #f8f9fb;
+  border-right: 1px solid var(--rule-soft);
+}
+
+.product-editor-modal .recognition-item {
+  border-radius: var(--radius);
+  transition:
+    background-color 140ms var(--ease),
+    border-color 140ms var(--ease);
+}
+
+.product-editor-modal .recognition-item.active {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+}
+
+/* 5. 店铺管理底部提示条统一圆角 */
+.browser-tip,
+.shop-browser-tip,
+.platform-workspace + .quiet-note,
+.platform-workspace + .info-banner {
+  border-radius: var(--radius-lg);
+}

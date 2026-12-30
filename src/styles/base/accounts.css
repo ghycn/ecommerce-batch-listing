@@ -1,0 +1,455 @@
+/* Platform and account management follows the CommerceBill desktop workflow. */
+.platform-workspace {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  margin-top: 28px;
+}
+.platform-panel,
+.account-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.platform-panel {
+  padding: 20px 12px;
+  display: flex;
+  flex-direction: column;
+}
+.platform-panel h2 {
+  padding: 0 12px;
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+.platform-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 12px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+}
+.platform-entry.active {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--primary);
+}
+.platform-entry strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+.platform-entry small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.platform-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--brand-soft);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+.platform-panel > p {
+  font-size: 11px;
+  line-height: 1.8;
+  margin: auto 12px 0;
+  padding-top: 28px;
+}
+.account-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 445px;
+  overflow: hidden;
+}
+.account-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 16px;
+}
+.account-panel-head h2 {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.account-panel-head .button {
+  min-height: 36px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.account-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 24px 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.account-toolbar .search {
+  max-width: 270px;
+  width: 55%;
+}
+.account-table-scroll {
+  overflow: auto;
+}
+.account-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 540px;
+  table-layout: fixed;
+}
+.account-table th {
+  background: #f5f7fa;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 11px;
+  text-align: left;
+  padding: 12px 12px;
+  white-space: nowrap;
+  border-block: 1px solid var(--line);
+}
+.account-table td {
+  padding: 12px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  height: 66px;
+}
+.account-table th.check-cell,
+.account-table td.check-cell {
+  width: 39px;
+  padding-left: 20px;
+  padding-right: 4px;
+}
+.account-table th:nth-child(2) {
+  width: 31%;
+}
+.account-table th:nth-child(3) {
+  width: 26%;
+}
+.account-table th:nth-child(4) {
+  width: 24%;
+}
+.account-table th:last-child {
+  width: 65px;
+}
+.account-table tr.selected td {
+  background: var(--brand-soft);
+}
+.account-table tr:hover td {
+  background: var(--row-hover);
+}
+.account-table th.align-right {
+  text-align: right;
+}
+.shop-name-button {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.shop-account {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.saved-credential {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--green);
+  white-space: nowrap;
+}
+.account-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: auto;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+}
+.account-panel-foot p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.account-panel-foot .button {
+  min-height: 36px;
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.account-empty {
+  flex: 1;
+  min-height: 260px;
+  border: 0;
+}
+.account-empty h3 {
+  font-size: 14px;
+}
+.account-empty p {
+  max-width: 340px;
+  line-height: 1.8;
+  font-size: 12px;
+}
+.account-empty .button {
+  margin-top: 16px;
+}
+.compact-shop-form {
+  padding: 24px 24px;
+  gap: 16px;
+}
+.shop-form-platform {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.shop-form-platform h3 {
+  font-size: 14px;
+  font-weight: 500;
+}
+.platform-choice {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.platform-option {
+  display: grid;
+  gap: 4px;
+  padding: 12px 12px;
+  text-align: left;
+  border: 1px solid var(--line, #e3e6ec);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+}
+.platform-option.active {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--primary);
+}
+.platform-option strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.platform-option small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.platform-option.active small {
+  color: var(--primary);
+}
+.compact-shop-form fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.compact-shop-form label {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+}
+.compact-shop-form input:not([type='checkbox']):not([type='radio']) {
+  margin-top: 0;
+  min-height: 41px;
+  font-size: 12px;
+}
+.compact-shop-form .quiet-note {
+  line-height: 1.8;
+  font-size: 12px;
+  margin-top: 1px;
+}
+@media (max-width: 1120px) {
+  .platform-workspace {
+    grid-template-columns: 155px minmax(0, 1fr);
+    gap: 16px;
+  }
+  .platform-panel {
+    padding: 20px 12px;
+  }
+  .account-panel-head,
+  .account-panel-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .account-toolbar {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .account-panel-head .button-group {
+    gap: 8px;
+  }
+  .account-panel-head .button {
+    padding: 8px 8px;
+  }
+  .account-table th:nth-child(2) {
+    width: 28%;
+  }
+}
+
+.compact-shop-form input[readonly] {
+  background: #f6f8fb;
+  color: var(--text);
+  cursor: default;
+}
+
+.sku-table.expanded {
+  min-width: 1140px;
+}
+.sku-table.expanded td {
+  min-width: 100px;
+}
+.sku-table.expanded td:first-child,
+.sku-table.expanded td:nth-child(9) {
+  min-width: 160px;
+}
+.field-grid select,
+.attribute-row > input {
+  border: 1px solid #ccd5e5;
+  border-radius: 8px;
+  background: white;
+  color: #263044;
+  padding: 12px;
+  font: inherit;
+  width: 100%;
+}
+.attribute-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr auto 32px;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.attribute-row label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+.preflight-note {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid #d9e1ee;
+  border-radius: 8px;
+  background: #f7f9fc;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.preflight-note ul {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.preflight-note p {
+  color: #67758a;
+  margin: 0;
+}
+
+.pending-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--amber);
+  font-size: 12px;
+}
+.pending-summary .text-button {
+  margin-left: 4px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+.issue-review {
+  overflow-y: auto;
+  min-height: 0;
+  max-height: calc(85vh - 180px);
+}
+.issue-guidance {
+  font-size: 13px;
+  line-height: 1.7;
+  margin-bottom: 24px;
+}
+.issue-product + .issue-product {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  margin-top: 20px;
+}
+.issue-product-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  justify-content: space-between;
+}
+.issue-product-heading > div {
+  min-width: 0;
+}
+.issue-product-heading h3 {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.issue-product-heading p {
+  font-size: 12px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.issue-product-heading .text-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.issue-product ul {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.issue-product li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--amber);
+  margin-top: 8px;
+}
+.issue-product li svg {
+  margin-top: 4px;
+}
+.issue-product li span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.issue-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  flex: 1;
+  flex-wrap: wrap;
+}

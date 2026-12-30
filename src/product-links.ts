@@ -5,9 +5,11 @@ import {
   isLinkProduct,
   linkTarget,
   newProduct,
+  safeImageName,
   withSkuOptions,
 } from './domain';
 import { type PlatformId } from './platforms';
+import { categoryText } from './category-match';
 import type { Asset, Product } from './types';
 
 export type SourcePlatform = PlatformId | 'tmall';
@@ -25,6 +27,11 @@ export type LinkItem = {
   platform: SourcePlatform;
   goodsId: string;
   title: string;
+  /** 京东商品链接可能是页面短码，sourceSku 单独保留已核对的数字货号。 */
+  sourceSku?: string;
+  sourceCategory?: string;
+  sourceCategoryId?: string;
+  categorySource?: string;
   brand: string;
   attributes?: { name: string; value: string }[];
   price: string;
@@ -33,6 +40,7 @@ export type LinkItem = {
     price: string;
     image?: Asset;
     sourceId?: string;
+    sourceStock?: string;
   }[];
   main: Asset[];
   detail: Asset[];
@@ -52,7 +60,14 @@ export function priceSummary(item: LinkItem) {
   const low = Math.min(...prices),
     high = Math.max(...prices),
     missing = values.length - prices.length;
-  return '¥' + low + (high > low ? '–' + high : '') + (missing ? ' · 缺 ' + missing + ' 项' : '');
+  const format = (amount: number) =>
+    Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+  return (
+    '¥' +
+    format(low) +
+    (high > low ? '–' + format(high) : '') +
+    (missing ? ' · 缺 ' + missing + ' 项' : '')
+  );
 }
 
 type Link = { platform: SourcePlatform; url: string; goodsId: string };
@@ -199,6 +214,9 @@ export function splitProductLinks(text: string) {
 const codes = { jd: 'JD', tmall: 'TB', taobao: 'TB', pdd: 'PDD', douyin: 'DY' };
 export const DEFAULT_LINK_STOCK = '50';
 type ListingDefaults = {
+  autoCategory?: boolean;
+  reference?: string;
+  shipping?: string;
   category?: string;
   originProvince?: string;
   originCity?: string;
@@ -233,7 +251,7 @@ export function toTargetProduct(
   defaults: ListingDefaults & { stock?: string } = {},
 ): Product {
   const p = newProduct(`${codes[target]}-${codes[item.platform]}-${item.goodsId}`, item.title);
-  p.source = `链接采集 · ${sourceNames[item.platform]} ${item.goodsId}`;
+  p.source = `链接采集 · ${sourceNames[item.platform]} ${item.sourceSku || item.goodsId}`;
   p.templateFormat = {
     taobao: TAOBAO_TEMPLATE_FORMAT,
     pdd: '运营模板 v3',
@@ -241,14 +259,41 @@ export function toTargetProduct(
     jd: JD_TEMPLATE_FORMAT,
   }[target];
   p.brand = item.brand;
-  p.category = defaults.category?.trim() || '';
-  if (target !== 'taobao') p.freight = defaults.freight?.trim() || '';
+  p.category =
+    defaults.category?.trim() ||
+    (target === 'taobao' && sourceKey(item.platform) === 'taobao'
+      ? item.sourceCategory?.trim() || ''
+      : '');
+  if (defaults.autoCategory) {
+    const automatic = !defaults.category?.trim();
+    p.transfer = {
+      source: item.platform,
+      sourceId: (item.platform === 'jd' && item.sourceSku) || item.goodsId,
+      category: categoryText(item.sourceCategory),
+      automatic,
+    };
+    if (automatic) p.category = '';
+    const review = (item.warnings || []).filter((message) =>
+      /不一致|顺序无法唯一|未能读取|未识别完整规格|未公开具体组合|未能解析|过多或维度|相册超过|核对缺图/.test(
+        message,
+      ),
+    );
+    if (review.length)
+      p.transfer.review = [...new Set(review)].slice(0, 12).map((s) => s.slice(0, 160));
+  }
+  if (target === 'pdd') {
+    p.reference = defaults.reference?.trim() || '';
+    p.shipping = defaults.shipping?.trim() || '';
+  }
+  if (target !== 'taobao' || defaults.autoCategory) p.freight = defaults.freight?.trim() || '';
   p.attributes = (item.attributes || [])
     .filter(
       (a) => !['品牌', '商品品牌', '授权品牌', '材质', '适用人群', '是否可折叠'].includes(a.name),
     )
     .slice(0, 50)
     .map((a) => ({ ...a, required: false }));
+  p.audience = item.attributes?.find((a) => a.name === '适用人群')?.value || '';
+  p.foldable = item.attributes?.find((a) => a.name === '是否可折叠')?.value || '';
   p.material = item.attributes?.find((a) => a.name === '材质')?.value || '';
   // 不移植来源店铺的库存、类目编号、运费模板、商家编码及销售状态。
   if (target === 'taobao')
@@ -266,6 +311,20 @@ export function toTargetProduct(
   const variants: LinkItem['variants'] = item.variants.length
     ? item.variants
     : [{ options: [], price: item.price }];
+  // 不同相册经常都有 1.jpg。同一文件名只可复用相同内容，防止 SKU 图覆盖主图。
+  const add = (a: Asset, kind: string) => {
+    let name = a.name;
+    if (!safeImageName(name)) throw Error('图片文件名无效，请检查来源素材');
+    let n = 1;
+    while (Object.hasOwn(p.images, name) && p.images[name].id !== a.id)
+      name = kind + '-' + n++ + '-' + a.name.slice(-225);
+    p.images[name] = { ...a, name };
+    return name;
+  };
+  // 完整保留图片顺序。超出平台限制由预检提示，让运营决定取舍。
+  p.main = item.main.map((a) => add(a, 'main'));
+  p.detail = item.detail.map((a) => add(a, 'detail'));
+  const order = variants[0]?.options.map((o) => o.name) || [];
   p.skus = variants.map(({ options, price, image }) =>
     withSkuOptions(
       {
@@ -273,21 +332,89 @@ export function toTargetProduct(
         single: price,
         group: target === 'taobao' || target === 'jd' ? '' : price,
         stock: defaults.stock?.trim() || DEFAULT_LINK_STOCK,
-        ...(image ? { image: image.name } : {}),
+        ...(image ? { image: add(image, 'sku') } : {}),
       },
-      options,
+      options.length === order.length &&
+        new Set(order).size === order.length &&
+        order.every((name) => options.filter((o) => o.name === name).length === 1)
+        ? order.map((name) => options.find((o) => o.name === name)!)
+        : options,
     ),
   );
-  for (const [kind, assets] of [
-    ['main', item.main],
-    ['detail', item.detail],
-  ] as const) {
-    const max = kind === 'main' ? (target === 'taobao' ? 5 : 10) : target === 'taobao' ? 20 : 50;
-    for (const a of assets.slice(0, max)) {
-      p.images[a.name] = { ...a };
-      p[kind].push(a.name);
-    }
-  }
-  for (const v of variants) if (v.image) p.images[v.image.name] = { ...v.image };
+  return p;
+}
+
+export type TargetDefaults = Partial<Record<PlatformId, ListingDefaults>>;
+export function makeTransferBatch(items: LinkItem[], options: TargetDefaults, stock: string) {
+  const platforms = Object.keys(options) as PlatformId[];
+  if (!items.length || !platforms.length || items.length * platforms.length > 200)
+    throw Error('请选择 1 至 200 份目标商品资料');
+  if (!/^\d{1,8}$/.test(stock.trim())) throw Error('请明确目标库存，可填 0');
+  return items.flatMap((item) =>
+    platforms.map((target) =>
+      toTargetProduct(item, target, {
+        ...options[target],
+        stock,
+        autoCategory: true,
+      }),
+    ),
+  );
+}
+
+// 目标变化时仅沿用商品事实。原店铺编号、模板、店铺服务、销售状态和目标类目均需按新平台核对。
+export function retargetProduct(initial: Product, target: PlatformId): Product {
+  if (linkTarget(initial) === target) return structuredClone(initial);
+  const p = structuredClone(initial);
+  const oldPath = categoryText(p.transfer?.category || p.category);
+  const next = toTargetProduct(
+    {
+      platform: target,
+      goodsId: p.id,
+      title: p.title,
+      brand: p.brand,
+      main: [],
+      detail: [],
+      variants: [],
+      price: '',
+      warnings: [],
+    },
+    target,
+    { autoCategory: true },
+  );
+  p.templateFormat = next.templateFormat;
+  p.transfer = {
+    ...p.transfer,
+    source: p.transfer?.source || 'local',
+    sourceId: p.transfer?.sourceId || p.id,
+    category: oldPath,
+    automatic: true,
+  };
+  p.category = '';
+  p.expectedShop = '';
+  p.freight = '';
+  p.shipping = '';
+  p.reference = '';
+  p.discount = '';
+  for (const key of [
+    'shopId',
+    'pddCategoryId',
+    'pddCategoryShopId',
+    'taobao',
+    'jd',
+    'sale',
+    'fields',
+    'install',
+    'services',
+    'videoId',
+    'shortTitle',
+    'collectionSource',
+  ] as const)
+    delete p[key];
+  if (next.taobao) p.taobao = next.taobao;
+  if (next.jd) p.jd = next.jd;
+  p.skus = p.skus.map(({ rim, ...sku }) => ({
+    ...sku,
+    group: target === 'pdd' || target === 'douyin' ? sku.single : '',
+  }));
   return p;
 }

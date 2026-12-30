@@ -1,4 +1,14 @@
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { ArchivedRecord } from './drafts/ArchivedRecord';
+import { MaterialReview } from './products/MaterialReview';
+import {
+  chooseMaterialFiles,
+  droppedMaterialFiles,
+  prepareMaterialSet,
+  type MaterialSet,
+} from './web/web-materials';
+import { DraftReview } from './drafts/DraftReview';
+import type { WebDraftIssue } from './types';
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -14,7 +24,6 @@ import {
   HardDrive,
   Inbox,
   LoaderCircle,
-  Plus,
   Search,
   Settings as SettingsIcon,
   Sparkles,
@@ -34,33 +43,33 @@ import type {
   Workspace,
   UpdateState,
 } from './types';
-import { AppUpdates } from './AppUpdates';
-import { webDebug } from './dev-mode';
-import { ShopCollection } from './ShopCollection';
-import { TaskRecords } from './TaskRecords';
-import { TaskProgress } from './TaskProgress';
-import { batchProgress, taskIsHistory } from './task-progress';
-import { AgentSettings } from './AgentSettings';
-import { AiCopilotDrawer } from './AiCopilotDrawer';
-import { DiagnosticReportModal } from './DiagnosticReportModal';
-import { AiImageProviderModal } from './AiImageProviderModal';
-import { AiImageStudio } from './AiImageStudio';
-import { ShopLogin } from './ShopLogin';
-import { BrowserSetup } from './BrowserSetup';
-import { BitBrowserManager, BitBrowserPickerModal } from './BitBrowserManager';
-import { Settings } from './Settings';
-import { EnvCheckDialog } from './EnvCheck';
+import { AppUpdates } from './settings/AppUpdates';
+import { webDebug, webDrafts, webSimulation } from './dev-mode';
+import { WebShopDirectory } from './shops/WebShopDirectory';
+import { ShopCollection } from './collection/ShopCollection';
+import { TaskRecords } from './drafts/TaskRecords';
+import { TaskProgress } from './drafts/TaskProgress';
+import { taskIsHistory } from './task-progress';
+import { useBatchProgress } from './drafts/useBatchProgress';
+import { AgentSettings } from './agent/AgentSettings';
+import { AiCopilotDrawer } from './agent/AiCopilotDrawer';
+import { DiagnosticReportModal } from './settings/DiagnosticReportModal';
+import { AiImageProviderModal } from './images/AiImageProviderModal';
+import { TaskAssistant } from './drafts/TaskAssistant';
+import { WebSettings } from './settings/WebSettings';
+import { ShopLogin } from './shops/ShopLogin';
+import { BrowserSetup } from './settings/BrowserSetup';
+import { BitBrowserManager, BitBrowserPickerModal } from './shops/BitBrowserManager';
+import { Settings } from './settings/Settings';
+import { EnvCheckDialog } from './settings/EnvCheck';
 import {
   DOUYIN_TEMPLATE_FORMAT,
   JD_TEMPLATE_FORMAT,
   TAOBAO_TEMPLATE_FORMAT,
-  isDouyinProduct,
   isLinkProduct,
   linkTarget,
   isJdProduct,
-  isTaobaoProduct,
   lowestPrice,
-  missingSkuImages,
   problems,
 } from './domain';
 import { preflightNotice } from './product-checks';
@@ -71,22 +80,31 @@ import {
   platformMeta,
   type PlatformId,
 } from './platforms';
-import { productList } from './product-list';
+import { retargetProduct } from './product-links';
+import { indexProducts, listProducts } from './product-list';
 import { mergeWorkspace, applyTaskUpdate } from './workspace-state';
-import { TemplateDownload } from './TemplateDownload';
-import { SandboxTest } from './SandboxTest';
-import {
-  Modal,
-  Recognition,
-  ShopEditor,
-  ShopManagement,
-  ShopPicker,
-  type ShopPickerSelection,
-  Status,
-} from './components';
+import { TemplateDownload } from './products/TemplateDownload';
+import { SandboxTest } from './settings/SandboxTest';
+import { Modal } from './ui/Modal';
+import { ProductTable } from './products/ProductTable';
+import { Recognition } from './products/Recognition';
+import { ShopManagement } from './shops/ShopManagement';
+import { ShopEditor } from './shops/ShopEditor';
+import { ShopPicker, type ShopPickerSelection } from './shops/ShopPicker';
 
 type Page =
   'products' | 'ai-image' | 'shops' | 'browsers' | 'tasks' | 'collection' | 'settings' | 'sandbox';
+const AiImageStudio = lazy<typeof import('./images/AiImageStudio').AiImageStudio>(() =>
+  import('./images/AiImageStudio')
+    .then((m) => ({ default: m.AiImageStudio }))
+    .catch(() => ({
+      default: () => (
+        <div role="alert" className="error-message">
+          生图工作台暂时无法加载。可以继续查看商品和执行记录，保存手头的资料后再刷新网页。
+        </div>
+      ),
+    })),
+);
 const pages: Record<Page, string> = {
   products: '商品资料',
   'ai-image': 'AI 生图',
@@ -104,25 +122,21 @@ const initial: Workspace = {
   version: '',
   encryptionAvailable: false,
 };
-const progressStorage = 'goods-execution-progress-v1';
-function savedProgressIds(): string[] {
-  try {
-    const ids: unknown = JSON.parse(localStorage.getItem(progressStorage) || '[]');
-    return Array.isArray(ids) && ids.length <= 200 && ids.every((id) => typeof id === 'string')
-      ? [...new Set(ids)]
-      : [];
-  } catch {
-    return [];
-  }
-}
 export default function App() {
   const [data, setData] = useState(initial);
   const [page, setPage] = useState<Page>(webDebug ? 'collection' : 'products');
+  const [studioVisited, setStudioVisited] = useState(false);
+  useEffect(() => {
+    if (page === 'ai-image') setStudioVisited(true);
+  }, [page]);
   const [search, setSearch] = useState('');
   const deferred = useDeferredValue(search);
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState(new Set<string>());
   const [pending, setPending] = useState<Product[] | null>(null);
+  const [materials, setMaterials] = useState<MaterialSet | null>(null);
+  const [materialProgress, setMaterialProgress] = useState('');
+  const materialAbort = useRef<AbortController | null>(null);
   const [pendingAutoPickIds, setPendingAutoPickIds] = useState<string[]>([]);
   const [activeShopId, setActiveShopId] = useState('');
   const [loginShop, setLoginShop] = useState<Shop | null>(null);
@@ -141,7 +155,9 @@ export default function App() {
   const [shopEditor, setShopEditor] = useState<Shop | 'new' | null>(null);
   const [quickBindShop, setQuickBindShop] = useState<Shop | null>(null);
   const [newShopPlatform, setNewShopPlatform] = useState<PlatformId>(DEFAULT_PLATFORM);
-  const [picking, setPicking] = useState(false);
+  // 批量修正资料期间保持原选店弹窗和顺序。只保留本次选择，重新读取最新商品版本。
+  const [pickerIds, setPickerIds] = useState<string[] | null>(null);
+  const picking = pickerIds !== null;
   const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -153,18 +169,10 @@ export default function App() {
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [envNotice, setEnvNotice] = useState<EnvCheckReport | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
-  const [notesSeenVersion, setNotesSeenVersion] = useState(() => {
-    try {
-      return localStorage.getItem('goods-update-notes-seen') || '';
-    } catch {
-      return '';
-    }
-  });
   const hasNewUpdate = !!updateState?.release;
   const showUpdates = () => {
     setUpdatesOpen(true);
     if (data.version) {
-      setNotesSeenVersion(data.version);
       try {
         localStorage.setItem('goods-update-notes-seen', data.version);
       } catch {
@@ -174,15 +182,8 @@ export default function App() {
   };
   const [exportingId, setExportingId] = useState('');
   const [updatingPlatformId, setUpdatingPlatformId] = useState('');
-  const [copiedCode, setCopiedCode] = useState('');
   const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [platformMenu, setPlatformMenu] = useState<{
-    product: Product;
-    current: PlatformId;
-    top: number;
-    left: number;
-  } | null>(null);
   const [shareMode, setShareMode] = useState(false);
   const [shareIds, setShareIds] = useState(new Set<string>());
   const [deleteTarget, setDeleteTarget] = useState<Product[] | null>(null);
@@ -190,7 +191,7 @@ export default function App() {
   const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
-    if (!window.desktop) return;
+    if (webDrafts || !window.desktop) return;
     let alive = true;
     const off = window.desktop.onUpdateChanged((state) => {
       if (alive) setUpdateState(state);
@@ -206,12 +207,14 @@ export default function App() {
       off();
     };
   }, []);
-  const [progressIds, setProgressIds] = useState(savedProgressIds);
-  const [progressOpen, setProgressOpen] = useState(false);
-  const restoredProgress = useRef(false);
+  const [archivedId, setArchivedId] = useState('');
+  const archived = archivedId
+    ? data.tasks.find((task) => task.id === archivedId && task.clearedAt)
+    : undefined;
   const latestUpdates = useRef(new Map<string, TaskUpdate>());
   const browserCheck = useRef<Promise<BrowserConnectionStatus> | null>(null);
   const checkBrowser = async (showMissing = false, silent = false) => {
+    if (webDrafts) return;
     if (!silent) setCheckingBrowser(true);
     const request = browserCheck.current || window.desktop.browserConnection();
     browserCheck.current = request;
@@ -246,17 +249,6 @@ export default function App() {
     setBrowserSetup(true);
     void checkBrowser();
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCopilotOpen((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
   const acceptWorkspace = (incoming: Workspace) =>
     setData((previous) => mergeWorkspace(previous, incoming, latestUpdates.current));
   const refresh = async () => {
@@ -302,8 +294,8 @@ export default function App() {
     const refreshConnection = () => {
       if (alive && document.visibilityState === 'visible') void checkBrowser(false, true);
     };
-    window.addEventListener('focus', refreshConnection);
-    const connectionTimer = window.setInterval(refreshConnection, 15000);
+    if (!webDrafts) window.addEventListener('focus', refreshConnection);
+    const connectionTimer = webDrafts ? undefined : window.setInterval(refreshConnection, 15000);
     return () => {
       alive = false;
       unsubscribe();
@@ -312,42 +304,16 @@ export default function App() {
       window.clearInterval(connectionTimer);
     };
   }, []);
-  const running = data.tasks.some(
-    (t) => t.status === 'running' || t.agentDiagnosis?.status === 'running',
-  );
-  const runningShopIds = new Set(
-    data.tasks.filter((t) => t.status === 'running').map((t) => t.shopId),
-  );
-  const canLaunchAnotherShop =
-    !running ||
-    data.shops.some((s) => Boolean(s.browserProfile?.profileId) && !runningShopIds.has(s.id));
-  const progress = batchProgress(data.tasks, progressIds);
-  const openProgress = (ids: string[], mergeRunning = false) => {
-    const nextIds =
-      mergeRunning && running
-        ? [
-            ...new Set([
-              ...progressIds.filter((id) =>
-                data.tasks.some((t) => t.id === id && ['running', 'prepared'].includes(t.status)),
-              ),
-              ...ids,
-            ]),
-          ]
-        : ids;
-    setProgressIds(nextIds);
-    setProgressOpen(true);
-    setPage('products');
-    try {
-      localStorage.setItem(progressStorage, JSON.stringify(nextIds));
-    } catch {
-      /* In-memory progress remains available. */
-    }
-  };
-  useEffect(() => {
-    if (loading || restoredProgress.current) return;
-    restoredProgress.current = true;
-    if (progress.active) setProgressOpen(true);
-  }, [loading, !!progress.active]);
+  const {
+    progress,
+    progressIds,
+    openProgress,
+    progressOpen,
+    setProgressOpen,
+    canLaunchAnotherShop,
+    running,
+    preparing,
+  } = useBatchProgress(data, loading || !!fatal, () => setPage('products'));
   // 主进程在「首次安装 / 版本变化」后自动自检，不合格就直接弹出来，别等任务失败。
   useEffect(() => {
     return window.desktop.onEnvNotice((report) => setEnvNotice(report));
@@ -359,16 +325,18 @@ export default function App() {
   }, [notice]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (e.repeat) return;
         const inputs = Array.from(
           document.querySelectorAll<HTMLInputElement>('.search input:not(:disabled)'),
         );
         const visibleInput = inputs.find((el) => el.offsetParent !== null);
-        if (visibleInput) {
-          e.preventDefault();
+        if (visibleInput && !e.shiftKey) {
           visibleInput.focus();
           visibleInput.select();
-        }
+        } else setCopilotOpen((v) => !v);
       } else if (e.key === 'Escape' && previewProduct) {
         setPreviewProduct(null);
       }
@@ -377,31 +345,28 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewProduct]);
   useEffect(() => {
-    if (!platformMenu) return;
-    const close = () => setPlatformMenu(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('click', close);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [platformMenu]);
-  useEffect(() => {
     setListPage(0);
   }, [filter, deferred]);
-  const { readyCount, visible, pageCount, currentPage, rows, readyRows, chosen } = productList(
-    data.products,
-    deferred,
-    filter,
-    listPage,
-    selected,
+  const catalog = useMemo(
+    () => indexProducts(data.products, webDrafts, data.shops),
+    [data.products, data.shops],
   );
-  const checkableRows = shareMode ? rows : readyRows;
+  const {
+    readyCount,
+    visible,
+    pageCount,
+    currentPage,
+    rows,
+    chosen: readySelection,
+  } = useMemo(
+    () => listProducts(catalog, deferred, filter, listPage, selected),
+    [catalog, deferred, filter, listPage, selected],
+  );
+  const chosen = useMemo(() => {
+    if (!pickerIds) return readySelection;
+    const byId = new Map(data.products.map((p) => [p.id, p]));
+    return pickerIds.flatMap((id) => byId.get(id) ?? []);
+  }, [data.products, pickerIds, readySelection]);
   const checkedIds = shareMode ? shareIds : selected;
   const selectionCount = shareMode ? shareIds.size : chosen.length;
   const shareFiles = async () => {
@@ -432,17 +397,23 @@ export default function App() {
         data.shops.find((s) => s.id === product.shopId) ||
         data.shops.find((s) => s.name.trim() === product.expectedShop.trim());
       const mismatchedShop = boundShop && normalizePlatform(boundShop.platform) !== nextPlatform;
-      const updated: Product = {
-        ...structuredClone(product),
-        templateFormat: formatMap[nextPlatform],
-        ...(nextPlatform === 'jd' && !product.jd
-          ? { jd: { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '保存草稿' } }
-          : {}),
-        ...(mismatchedShop ? { shopId: undefined, expectedShop: '' } : {}),
-      };
+      const updated: Product = webDrafts
+        ? retargetProduct(product, nextPlatform)
+        : {
+            ...structuredClone(product),
+            templateFormat: formatMap[nextPlatform],
+            ...(nextPlatform === 'jd' && !product.jd
+              ? { jd: { packListing: '商品本体×1', deliveryTime: '48小时', shelfTime: '保存草稿' } }
+              : {}),
+            ...(mismatchedShop ? { shopId: undefined, expectedShop: '' } : {}),
+          };
       await window.desktop.saveProducts([updated]);
       await refresh();
-      setNotice(`已将「${product.title || product.code}」设为${platformMeta(nextPlatform).label}`);
+      setNotice(
+        nextPlatform === 'jd'
+          ? '已切换到京东，请复核京麦类目、品牌、规格、价格和运费模板'
+          : `已将「${product.title || product.code}」设为${platformMeta(nextPlatform).label}`,
+      );
     } catch (e) {
       setNotice((e as Error).message);
     } finally {
@@ -466,8 +437,32 @@ export default function App() {
       if (checks) setNotice(checks);
     }
   };
+  const importWeb = async (files: ReturnType<typeof chooseMaterialFiles>) => {
+    if (busy) return;
+    setBusy(true);
+    const controller = new AbortController();
+    materialAbort.current = controller;
+    try {
+      const chosen = await files;
+      if (!chosen.length) return;
+      setMaterialProgress('正在整理本地商品资料…');
+      const result = await prepareMaterialSet(chosen, controller.signal, setMaterialProgress);
+      controller.signal.throwIfAborted();
+      if (!result.groups.length && !result.failures.length) {
+        setPendingAutoPickIds(result.products.map((p) => p.id));
+        setPending(result.products);
+      } else setMaterials(result);
+    } catch (e) {
+      setNotice(controller.signal.aborted ? '素材导入已取消' : (e as Error).message);
+    } finally {
+      materialAbort.current = null;
+      setMaterialProgress('');
+      setBusy(false);
+    }
+  };
   const importData = async (kind: 'excel' | 'folder') => {
     if (busy) return;
+    if (webDebug) return importWeb(chooseMaterialFiles(kind));
     setBusy(true);
     try {
       handleImportResult(await window.desktop.importData(kind));
@@ -554,8 +549,68 @@ export default function App() {
       </div>
     </div>
   );
-  const startProducts = async (selections: ShopPickerSelection[]) => {
+  const openDraftIssue = (issue: WebDraftIssue) => {
+    if (picking && issue.kind === 'blocked' && !issue.taskId) {
+      const item = chosen.find((p) => p.id === issue.productId);
+      if (item) {
+        setPending([structuredClone(item)]);
+        return;
+      }
+    }
+    if (issue.taskId && data.tasks.some((task) => task.id === issue.taskId && task.clearedAt)) {
+      setArchivedId(issue.taskId);
+      return;
+    }
+    setPickerIds(null);
+    if (issue.taskId) {
+      const original = data.tasks.find((t) => t.id === issue.taskId);
+      if (!original) {
+        setPage('tasks');
+        setNotice('本机未找到原任务，请刷新执行记录并核对草稿');
+      } else openProgress([issue.taskId]);
+    } else if (issue.kind === 'session') setPage('shops');
+    else {
+      const item = data.products.find((p) => p.id === issue.productId);
+      setPage('products');
+      if (!item) return;
+      if (issue.kind === 'paused' || issue.kind === 'unselected') {
+        setSelected(new Set([item.id]));
+        setPickerIds([item.id]);
+      } else {
+        setPendingAutoPickIds([item.id]);
+        setPending([structuredClone(item)]);
+      }
+    }
+  };
+  const startProducts = async (selections: ShopPickerSelection[], warehouse = false) => {
     try {
+      if (webDrafts) {
+        const { workspace, taskIds } = await window.desktop.startWebDrafts!(
+          {
+            products: chosen.map(({ id, savedAt }) => ({ id, savedAt })),
+            selections,
+          },
+          warehouse,
+          !warehouse,
+        );
+        acceptWorkspace(workspace);
+        setPickerIds(null);
+        setSelected(new Set());
+        if (taskIds.length) openProgress(taskIds, true);
+        else setPage('tasks');
+        const skipped = warehouse ? 0 : workspace.webDraftReport?.issues.length || 0;
+        setNotice(
+          warehouse
+            ? '已启动入仓或待售任务，不会开售'
+            : taskIds.length
+              ? '已启动 ' +
+                taskIds.length +
+                ' 项草稿任务' +
+                (skipped ? '，跳过 ' + skipped + ' 项，详见执行记录' : '，不会发布商品')
+              : '本批未创建草稿，请查看执行记录中的处理建议',
+        );
+        return;
+      }
       const productIds = chosen.map((p) => p.id);
       const allTaskIds: string[] = [];
       let latestWorkspace = data;
@@ -569,7 +624,7 @@ export default function App() {
         allTaskIds.push(...prepared.taskIds);
       }
       acceptWorkspace(latestWorkspace);
-      setPicking(false);
+      setPickerIds(null);
       setSelected(new Set());
       openProgress(allTaskIds, true);
       try {
@@ -610,7 +665,6 @@ export default function App() {
         return next;
       });
       if (previewProduct && idSet.has(previewProduct.id)) setPreviewProduct(null);
-      if (platformMenu && idSet.has(platformMenu.product.id)) setPlatformMenu(null);
       setDeleteTarget(null);
       setNotice(
         ids.length === 1
@@ -713,7 +767,7 @@ export default function App() {
             if (webDebug)
               return (
                 <div className="sidebar-local">
-                  <div className="local-status">网页调试</div>
+                  <div className="local-status">{webDrafts ? '本机网页版' : '网页调试'}</div>
                   <p>图片和商品资料保存在本机</p>
                 </div>
               );
@@ -791,17 +845,39 @@ export default function App() {
               type="button"
               className={`topbar-copilot-btn ${copilotOpen ? 'active' : ''}`}
               onClick={() => setCopilotOpen((v) => !v)}
-              title="打开 AI 运营助手（排障 / 类目适配 / 导出专属模板）"
+              aria-expanded={copilotOpen}
+              title={
+                webDrafts
+                  ? '查看任务进度、待处理项和脚本（⌘/Ctrl + Shift + K）'
+                  : '打开 AI 运营助手（排障 / 类目适配 / 导出专属模板）'
+              }
             >
               <Sparkles size={14} strokeWidth={1.75} />
-              AI 助手
+              {webDrafts ? '任务助手' : 'AI 助手'}
             </button>
             <span className="draft-mode">
               <Archive size={14} strokeWidth={1.75} />
-              {webDebug ? '网页调试 · 模拟上架' : '草稿模式'}
+              {webDrafts
+                ? data.webDraftOnly !== false
+                  ? '仅存草稿 · 不发布'
+                  : '草稿 / 入仓 · 不开售'
+                : webDebug
+                  ? '网页调试 · 模拟上架'
+                  : '草稿模式'}
             </span>
           </div>
         </header>
+        {preparing && !progressOpen && !picking && (
+          <div role="status" className="draft-preparing">
+            <LoaderCircle size={15} className="spin" />
+            正在准备或核对商品任务
+          </div>
+        )}
+        {data.webDraftSyncError && !progressOpen && !picking && (
+          <div role="alert" className="draft-sync-error">
+            {data.webDraftSyncError}
+          </div>
+        )}
         <main
           onDragOver={(e) => {
             if (page !== 'products' || busy || loading || !!fatal) return;
@@ -817,6 +893,11 @@ export default function App() {
             if (!dragActive) return;
             e.preventDefault();
             setDragActive(false);
+            if (webDebug) {
+              if (page === 'products' && !busy && !loading && !fatal)
+                void importWeb(droppedMaterialFiles(e.dataTransfer));
+              return;
+            }
             const dropped = Array.from(e.dataTransfer?.files || []);
             if (page === 'products' && !busy && !loading && !fatal && dropped.length)
               void importDropped(dropped);
@@ -825,6 +906,7 @@ export default function App() {
           <div hidden={page !== 'collection'}>
             {!loading && !fatal ? (
               <ShopCollection
+                onAgentSettings={() => setAgentSettings(true)}
                 shops={data.shops}
                 products={data.products}
                 onReview={(products) => {
@@ -843,35 +925,71 @@ export default function App() {
             ) : null}
           </div>
           <div hidden={page !== 'ai-image'}>
-            {!loading && !fatal ? (
-              <AiImageStudio
-                products={data.products}
-                onNotice={setNotice}
-                onCommitted={(res, extraCommittedCount) => {
-                  acceptWorkspace(res.workspace);
-                  const prefix =
-                    extraCommittedCount && extraCommittedCount > 1
-                      ? `已一次性写入 ${extraCommittedCount} 个平台的商品资料；`
-                      : '';
-                  if (res.issues.length === 0) {
-                    setPendingAutoPickIds([]);
-                    setSelected(new Set([res.product.id]));
-                    setPicking(true);
-                    setNotice(`${prefix}商品「${res.product.code}」校验通过，请选择上架店铺`);
-                  } else {
-                    setPendingAutoPickIds([res.product.id]);
-                    setPending([structuredClone(res.product)]);
-                    setNotice(
-                      `${prefix}图片与标题已写入「${res.product.code}」，补齐 ${res.issues.length} 项必填项即可自动进入选店上架`,
-                    );
+            {!loading && !fatal && (studioVisited || page === 'ai-image') ? (
+              <Suspense
+                fallback={
+                  <div role="status" className="loading">
+                    正在打开生图工作台…
+                  </div>
+                }
+              >
+                <AiImageStudio
+                  onMaterials={
+                    busy || running
+                      ? undefined
+                      : () => {
+                          setPage('products');
+                          void importData('folder');
+                        }
                   }
-                }}
-              />
+                  products={data.products}
+                  onNotice={setNotice}
+                  onCommitted={(res, extraCommittedCount) => {
+                    acceptWorkspace(res.workspace);
+                    const prefix =
+                      extraCommittedCount && extraCommittedCount > 1
+                        ? `已一次性写入 ${extraCommittedCount} 个平台的商品资料；`
+                        : '';
+                    if (res.issues.length === 0) {
+                      setPendingAutoPickIds([]);
+                      setSelected(new Set([res.product.id]));
+                      setPickerIds([res.product.id]);
+                      setNotice(`${prefix}商品「${res.product.code}」校验通过，请选择上架店铺`);
+                    } else {
+                      setPendingAutoPickIds([res.product.id]);
+                      setPending([structuredClone(res.product)]);
+                      setNotice(
+                        `${prefix}图片与标题已写入「${res.product.code}」，补齐 ${res.issues.length} 项必填项即可自动进入选店上架`,
+                      );
+                    }
+                  }}
+                />
+              </Suspense>
             ) : null}
           </div>
           {fatal ? (
             <div className="error-message" role="alert">
               {fatal}
+              {webDebug && (
+                <button
+                  type="button"
+                  className="button small"
+                  disabled={loading}
+                  onClick={async () => {
+                    setLoading(true);
+                    try {
+                      await refresh();
+                      setFatal('');
+                    } catch (e) {
+                      setFatal((e as Error).message);
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                >
+                  重新连接
+                </button>
+              )}
             </div>
           ) : null}
           {loading ? (
@@ -885,7 +1003,7 @@ export default function App() {
               <div className="page-heading products-heading">
                 <div>
                   <h1>商品资料</h1>
-                  <p>导入、核对并保存商品，再按店铺批量保存草稿</p>
+                  <p>导入、核对并保存商品，再选择目标店铺</p>
                 </div>
                 <div className="page-actions">
                   <button className="button ghost" onClick={() => setHelp(true)}>
@@ -922,18 +1040,18 @@ export default function App() {
                 <section className="execution-banner" aria-label="商品执行进度入口">
                   <div>
                     <strong>
-                      {webDebug
+                      {webSimulation
                         ? progress.finished
                           ? '模拟上架已完成'
                           : '模拟上架进度'
                         : progress.active
                           ? '商品正在执行'
                           : progress.finished
-                            ? '本次草稿已保存'
+                            ? '本次任务已完成'
                             : '本次执行需要继续处理'}
                     </strong>
                     <p>
-                      {progress.tasks[0].shopName} · {webDebug ? '已模拟' : '已保存'}{' '}
+                      {progress.tasks[0].shopName} · {webSimulation ? '已模拟' : '已保存'}{' '}
                       {progress.completed} / {progress.tasks.length} 件
                       {progress.active ? ` · ${progress.active.phase || '正在执行'}` : ''}
                     </p>
@@ -944,6 +1062,14 @@ export default function App() {
                   </button>
                 </section>
               ) : null}
+              {materialProgress && (
+                <div role="status" className="draft-review draft-review-head">
+                  <span>{materialProgress}</span>
+                  <button className="text-button" onClick={() => materialAbort.current?.abort()}>
+                    取消导入
+                  </button>
+                </div>
+              )}
               {!data.products.length ? (
                 <div className="products-onboarding">
                   <ol className="steps">
@@ -993,7 +1119,11 @@ export default function App() {
                         </span>
                         <div>
                           <strong>选择文件夹</strong>
-                          <span>自动匹配表格、主图和详情图</span>
+                          <span>
+                            {webDebug
+                              ? '按商品整理主图、详情图、SKU 图及表格'
+                              : '自动匹配表格、主图和详情图'}
+                          </span>
                         </div>
                         <ArrowRight size={16} strokeWidth={1.75} />
                       </button>
@@ -1052,7 +1182,7 @@ export default function App() {
                           </button>
                         ) : (
                           <kbd className="kbd-hint" aria-hidden="true">
-                            Ctrl K
+                            Ctrl / ⌘ K
                           </kbd>
                         )}
                       </label>
@@ -1077,221 +1207,38 @@ export default function App() {
                     </div>
                   ) : null}
                   {rows.length ? (
-                    <div className="table-scroll library-table-wrap">
-                      <table className="products-table">
-                        <thead>
-                          <tr>
-                            <th className="check-cell">
-                              <input
-                                type="checkbox"
-                                aria-label={
-                                  shareMode ? '选择本页要导出的商品' : '选择本页本机检查通过的商品'
-                                }
-                                checked={
-                                  checkableRows.length > 0 &&
-                                  checkableRows.every((p) => checkedIds.has(p.id))
-                                }
-                                disabled={!checkableRows.length || (shareMode && !!exportingId)}
-                                onChange={(e) =>
-                                  toggle(
-                                    checkableRows.map((p) => p.id),
-                                    e.target.checked,
-                                  )
-                                }
-                              />
-                            </th>
-                            <th>商品信息</th>
-                            <th>价格与规格</th>
-                            <th>资料状态</th>
-                            <th className="align-right">操作</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {rows.map((p) => {
-                            const shopFor =
-                              data.shops.find((s) => s.id === p.shopId) ||
-                              data.shops.find((s) => s.name.trim() === p.expectedShop.trim());
-                            const target: PlatformId = shopFor
-                              ? normalizePlatform(shopFor.platform)
-                              : isDouyinProduct(p)
-                                ? 'douyin'
-                                : isTaobaoProduct(p)
-                                  ? 'taobao'
-                                  : isJdProduct(p)
-                                    ? 'jd'
-                                    : 'pdd';
-                            const issues = problems(p, target);
-                            const missingImages = missingSkuImages(p, target).length;
-                            const platform = platformMeta(target);
-                            const enabled = platform.enabled;
-                            const image = p.images[p.main[0]];
-                            const lastUploadTask = data.tasks
-                              .filter(
-                                (t) =>
-                                  t.shopName &&
-                                  (t.productSnapshot?.id === p.id || (p.code && t.code === p.code)),
-                              )
-                              .sort(
-                                (a, b) =>
-                                  new Date(b.time || 0).getTime() - new Date(a.time || 0).getTime(),
-                              )[0];
-                            const isChecked =
-                              checkedIds.has(p.id) && (shareMode || (!issues.length && enabled));
-                            return (
-                              <tr key={p.id} className={isChecked ? 'selected' : undefined}>
-                                <td className="check-cell">
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`选择 ${p.title || p.code}`}
-                                    checked={isChecked}
-                                    disabled={
-                                      shareMode ? !!exportingId : !!issues.length || !enabled
-                                    }
-                                    onChange={(e) => toggle([p.id], e.target.checked)}
-                                  />
-                                </td>
-                                <td>
-                                  <div className="product-info">
-                                    {image ? (
-                                      <button
-                                        type="button"
-                                        className="product-thumb-btn"
-                                        title="点击查看大图"
-                                        aria-label={`查看大图 ${p.title || p.code}`}
-                                        onClick={() => setPreviewProduct(p)}
-                                      >
-                                        <img src={image.url} alt={p.title} width={48} height={48} />
-                                      </button>
-                                    ) : (
-                                      <span className="product-placeholder">
-                                        <Boxes size={18} strokeWidth={1.5} />
-                                      </span>
-                                    )}
-                                    <div className="product-meta">
-                                      <strong>{p.title || '商品标题待补充'}</strong>
-                                      <div className="product-sub">
-                                        <button
-                                          type="button"
-                                          className="product-code-btn"
-                                          title="点击复制商品编码"
-                                          onClick={async () => {
-                                            try {
-                                              await navigator.clipboard.writeText(p.code);
-                                              setCopiedCode(p.id);
-                                              setTimeout(() => setCopiedCode(''), 1400);
-                                            } catch {}
-                                          }}
-                                        >
-                                          {copiedCode === p.id ? '已复制' : p.code}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className={`platform-chip-btn platform-${target}`}
-                                          aria-label={`设置 ${p.title || p.code} 的目标平台`}
-                                          aria-haspopup="menu"
-                                          aria-expanded={platformMenu?.product.id === p.id}
-                                          title="点击设置目标平台"
-                                          disabled={updatingPlatformId === p.id || running}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            const rect = e.currentTarget.getBoundingClientRect();
-                                            setPlatformMenu((prev) =>
-                                              prev?.product.id === p.id
-                                                ? null
-                                                : {
-                                                    product: p,
-                                                    current: target,
-                                                    top: rect.bottom + 6,
-                                                    left: rect.left,
-                                                  },
-                                            );
-                                          }}
-                                        >
-                                          {platform.label}
-                                        </button>
-                                        {lastUploadTask?.shopName ? (
-                                          <span
-                                            className="product-last-shop"
-                                            title={`最近一次上传店铺：${lastUploadTask.shopName}`}
-                                          >
-                                            最近上传：{lastUploadTask.shopName}
-                                          </span>
-                                        ) : null}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td>
-                                  <div className="price">
-                                    <strong>{lowestPrice(p)}</strong>
-                                    <span>{p.skus.length} 个规格</span>
-                                  </div>
-                                </td>
-                                <td>
-                                  {enabled ? (
-                                    <Status
-                                      complete={!issues.length && !missingImages}
-                                      note={
-                                        !issues.length && missingImages ? '规格图待确认' : undefined
-                                      }
-                                    />
-                                  ) : (
-                                    <span className="status neutral">{platform.label}暂未开放</span>
-                                  )}
-                                  <span className="cell-detail">
-                                    {issues.length
-                                      ? `${issues.length} 项待处理`
-                                      : `${p.main.length} 张主图 · ${p.detail.length} 张详情图`}
-                                  </span>
-                                </td>
-                                <td className="align-right">
-                                  <div className="row-actions">
-                                    <button
-                                      className="button row-action-btn"
-                                      onClick={() => setPending([structuredClone(p)])}
-                                    >
-                                      编辑资料
-                                    </button>
-                                    <button
-                                      className="text-button row-export-btn"
-                                      disabled={!!exportingId}
-                                      title="导出含图 Excel"
-                                      onClick={async () => {
-                                        setExportingId(p.id);
-                                        try {
-                                          if (await window.desktop.exportProduct(p))
-                                            setNotice(
-                                              '含图 Excel 已导出，可直接发给同事或导入其他电脑',
-                                            );
-                                        } catch (e) {
-                                          setNotice((e as Error).message);
-                                        } finally {
-                                          setExportingId('');
-                                        }
-                                      }}
-                                    >
-                                      {exportingId === p.id ? '导出中…' : '导出'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="text-button danger-link"
-                                      disabled={deleting || exportingId === p.id}
-                                      title="删除此商品资料"
-                                      onClick={() => {
-                                        setDeleteError('');
-                                        setDeleteTarget([p]);
-                                      }}
-                                    >
-                                      删除
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                    <ProductTable
+                      rows={rows}
+                      catalog={catalog}
+                      tasks={data.tasks}
+                      checkedIds={checkedIds}
+                      shareMode={shareMode}
+                      exportingId={exportingId}
+                      updatingPlatformId={updatingPlatformId}
+                      running={running}
+                      deleting={deleting}
+                      toggle={toggle}
+                      onRecent={(id) => openProgress([id])}
+                      onPreview={setPreviewProduct}
+                      onEdit={(p) => setPending([structuredClone(p)])}
+                      onRemove={(p) => {
+                        setDeleteError('');
+                        setDeleteTarget([p]);
+                      }}
+                      onChangePlatform={changeProductPlatform}
+                      onNotice={setNotice}
+                      onExport={async (p) => {
+                        setExportingId(p.id);
+                        try {
+                          if (await window.desktop.exportProduct(p))
+                            setNotice('含图 Excel 已导出，可直接发给同事或导入其他电脑');
+                        } catch (e) {
+                          setNotice((e as Error).message);
+                        } finally {
+                          setExportingId('');
+                        }
+                      }}
+                    />
                   ) : (
                     <div className="empty">
                       <span className="empty-symbol">
@@ -1336,9 +1283,13 @@ export default function App() {
                     <span>
                       {shareMode
                         ? '一次最多 50 件，单件保存为含图 Excel，多件保存为 ZIP'
-                        : webDebug
+                        : webSimulation
                           ? '选择目标店铺，模拟上架流程'
-                          : '选择目标店铺，在已连接浏览器填写并保存草稿'}
+                          : webDrafts
+                            ? data.webDraftOnly !== false
+                              ? '选店后预检，仅保存草稿'
+                              : '选择目标店铺和保存方式，商品不会自动开售'
+                            : '选择目标店铺，在已连接浏览器填写并保存草稿'}
                     </span>
                   </div>
                   <div className="batch-bar-actions">
@@ -1382,7 +1333,7 @@ export default function App() {
                       <button
                         className="button primary"
                         disabled={!chosen.length || !canLaunchAnotherShop}
-                        onClick={() => setPicking(true)}
+                        onClick={() => setPickerIds(readySelection.map((p) => p.id))}
                       >
                         <Store size={16} strokeWidth={1.75} />
                         {running && canLaunchAnotherShop ? '再选店铺并发上新' : '选择店铺'}
@@ -1393,7 +1344,16 @@ export default function App() {
               ) : null}
             </>
           ) : null}
-          {page === 'settings' ? (
+          {page === 'settings' && webDrafts && (
+            <WebSettings
+              data={data}
+              onAgent={() => setAgentSettings(true)}
+              agentOpen={agentSettings}
+              onShops={() => setPage('shops')}
+              onRecords={() => setPage('tasks')}
+            />
+          )}
+          {page === 'settings' && !webDrafts ? (
             <Settings
               shops={data.shops}
               bitStatus={bitStatus}
@@ -1421,7 +1381,15 @@ export default function App() {
           {page === 'sandbox' ? (
             <SandboxTest shops={data.shops} onBack={() => setPage('settings')} />
           ) : null}
-          {page === 'shops' ? (
+          {(page === 'shops' && webDebug) || (page === 'browsers' && webDrafts) ? (
+            <WebShopDirectory
+              sessions={page === 'browsers'}
+              autoMakeRoom={page === 'shops' ? data.autoMakeRoom : undefined}
+              busy={running}
+              onWorkspace={acceptWorkspace}
+            />
+          ) : null}
+          {page === 'shops' && !webDebug ? (
             <ShopManagement
               shops={data.shops}
               selectedId={activeShopId}
@@ -1465,7 +1433,7 @@ export default function App() {
               disabled={!!fatal || loading || running}
             />
           ) : null}
-          {page === 'browsers' ? (
+          {page === 'browsers' && !webDrafts ? (
             <BitBrowserManager
               shops={data.shops}
               bitStatus={bitStatus}
@@ -1492,12 +1460,26 @@ export default function App() {
               <div className="page-heading">
                 <div>
                   <h1>执行记录</h1>
-                  <p>查看历史结果、失败原因和处理过程，历史记录不影响重新执行</p>
+                  <p>
+                    {webDrafts
+                      ? '查看每件商品的耗时、保存回执和待处理项。同店相同资料会自动防重。'
+                      : '查看历史结果、失败原因和处理过程'}
+                  </p>
                 </div>
                 <span className="count-pill">
                   {data.tasks.filter((t) => !t.clearedAt && taskIsHistory(t)).length} 条记录
                 </span>
               </div>
+              {webDrafts && data.webDraftReport ? (
+                <DraftReview
+                  plan={data.webDraftReport}
+                  report={data.webDraftReport}
+                  tasks={data.tasks.filter((t) => data.webDraftReport?.taskIds.includes(t.id))}
+                  products={data.products}
+                  onIssue={openDraftIssue}
+                  busy={running}
+                />
+              ) : null}
               {data.tasks.length ? (
                 <TaskRecords
                   data={data}
@@ -1526,7 +1508,11 @@ export default function App() {
           <span>
             <HardDrive size={14} strokeWidth={1.75} />
             {webDebug ? (
-              '网页调试 · 独立资料库'
+              webDrafts ? (
+                '本机网页版 · 独立资料库'
+              ) : (
+                '网页调试 · 独立资料库'
+              )
             ) : (
               <>
                 本机资料库 <span className="status-divider">·</span> 桌面版 {data.version}
@@ -1534,48 +1520,80 @@ export default function App() {
             )}
           </span>
           <span>
-            {webDebug
-              ? '店铺目录只读，上架仅模拟，不会提交到商家后台'
-              : data.tasks.some((t) => t.agentDiagnosis?.status === 'running')
-                ? 'Agent 正在处理页面异常'
-                : running
-                  ? '已连接浏览器执行中'
-                  : (() => {
-                      const labels = [
-                        ...new Set(
-                          data.shops
-                            .filter(
-                              (shop) =>
-                                platformMeta(shop.platform).enabled &&
-                                platformMeta(shop.platform).draftPublishing,
-                            )
-                            .map((shop) => platformMeta(shop.platform).label),
-                        ),
-                      ];
-                      return labels.length
-                        ? `保存到${labels.join('、')}后台草稿箱`
-                        : '支持拼多多、淘宝、抖店和京东后台草稿';
-                    })()}
+            {webDrafts
+              ? data.webDraftOnly !== false
+                ? '真实店铺 · 仅保存草稿，不入仓或发布'
+                : '真实店铺 · 默认保存草稿，淘宝可入仓，京东可放入待售'
+              : webDebug
+                ? '店铺目录只读，上架仅模拟，不会提交到商家后台'
+                : data.tasks.some((t) => t.agentDiagnosis?.status === 'running')
+                  ? 'Agent 正在处理页面异常'
+                  : running
+                    ? '已连接浏览器执行中'
+                    : (() => {
+                        const labels = [
+                          ...new Set(
+                            data.shops
+                              .filter(
+                                (shop) =>
+                                  platformMeta(shop.platform).enabled &&
+                                  platformMeta(shop.platform).draftPublishing,
+                              )
+                              .map((shop) => platformMeta(shop.platform).label),
+                          ),
+                        ];
+                        return labels.length
+                          ? `保存到${labels.join('、')}后台草稿箱`
+                          : '支持拼多多、淘宝、抖店和京东后台草稿';
+                      })()}
           </span>
         </footer>
       </div>
-      <AiCopilotDrawer
-        open={copilotOpen}
-        onClose={() => setCopilotOpen(false)}
-        onOpenAgentSettings={() => setAgentSettings(true)}
-        onOpenDiagnostic={(ctx) => setDiagnosticCtx(ctx)}
-        onRetryTask={async (taskId) => {
-          const next = await window.desktop.restartTask(taskId);
-          setData(next);
-          setPage('tasks');
-        }}
-        onCreateAndStartDraft={async (input) => {
-          const res = await window.desktop.copilotCreateAndStartTask(input);
-          setData(res.workspace);
-          setPage('tasks');
-        }}
-        onNotice={setNotice}
-      />
+      {webDrafts ? (
+        copilotOpen && (
+          <TaskAssistant
+            data={data}
+            disabled={loading || !!fatal || busy}
+            onClose={() => setCopilotOpen(false)}
+            onRefresh={refresh}
+            onOpen={(ids) => {
+              setCopilotOpen(false);
+              openProgress(ids);
+            }}
+            onRecords={() => {
+              setCopilotOpen(false);
+              setPage('tasks');
+            }}
+            onAgent={() => {
+              setCopilotOpen(false);
+              setAgentSettings(true);
+            }}
+            onMaterials={() => {
+              setCopilotOpen(false);
+              setPage('products');
+              void importData('folder');
+            }}
+          />
+        )
+      ) : (
+        <AiCopilotDrawer
+          open={copilotOpen}
+          onClose={() => setCopilotOpen(false)}
+          onOpenAgentSettings={() => setAgentSettings(true)}
+          onOpenDiagnostic={(ctx) => setDiagnosticCtx(ctx)}
+          onRetryTask={async (taskId) => {
+            const next = await window.desktop.restartTask(taskId);
+            setData(next);
+            setPage('tasks');
+          }}
+          onCreateAndStartDraft={async (input) => {
+            const res = await window.desktop.copilotCreateAndStartTask(input);
+            setData(res.workspace);
+            setPage('tasks');
+          }}
+          onNotice={setNotice}
+        />
+      )}
       {loginShop ? (
         <ShopLogin
           shop={loginShop}
@@ -1632,18 +1650,38 @@ export default function App() {
             const latest = await window.desktop.load();
             acceptWorkspace(latest);
             setPending(null);
+            if (pickerIds) {
+              // 编辑冲突时只有明确选择更新另一条资料才会更换商品 ID。
+              const edited = new Set(pending.map((p) => p.id));
+              const updated = [
+                ...new Set(
+                  pickerIds.flatMap((id) => (edited.has(id) ? saved.map((p) => p.id) : [id])),
+                ),
+              ];
+              setPickerIds(updated);
+              setSelected(new Set(updated));
+              setPendingAutoPickIds([]);
+              return;
+            }
             const autoIds = pendingAutoPickIds.length ? saved.map((p) => p.id) : [];
             setPendingAutoPickIds([]);
             const readyAutoIds = autoIds.filter((id) => {
               const p = latest.products.find((item) => item.id === id);
-              return p && problems(p).length === 0;
+              return p && problems(p, undefined, webDrafts, true).length === 0;
             });
             setPage('products');
-            if (readyAutoIds.length && readyAutoIds.length === autoIds.length) {
+            if (readyAutoIds.length && (webDrafts || readyAutoIds.length === autoIds.length)) {
               setShareMode(false);
               setSelected(new Set(readyAutoIds));
-              setPicking(true);
-              setNotice('商品资料已补齐并保存，请选择目标店铺并发上架');
+              setPickerIds(readyAutoIds);
+              setNotice(
+                '已保存资料，可选店处理 ' +
+                  readyAutoIds.length +
+                  ' 件' +
+                  (readyAutoIds.length < autoIds.length
+                    ? '，另有 ' + (autoIds.length - readyAutoIds.length) + ' 件待补充'
+                    : ''),
+              );
             } else {
               setNotice(
                 autoIds.length ? '商品资料已保存，请补齐待处理项后选择店铺' : '商品资料已保存',
@@ -1703,13 +1741,40 @@ export default function App() {
           onClose={() => setQuickBindShop(null)}
         />
       ) : null}
+      {materials && (
+        <MaterialReview
+          set={materials}
+          library={data.products}
+          onClose={() => setMaterials(null)}
+          onReview={(items) => {
+            setMaterials(null);
+            setPendingAutoPickIds(items.map((p) => p.id));
+            setPending(items);
+          }}
+          onExisting={(items) => {
+            setMaterials(null);
+            setShareMode(false);
+            setSelected(new Set(items.map((p) => p.id)));
+            setPickerIds(items.map((p) => p.id));
+          }}
+        />
+      )}
       {picking ? (
         <ShopPicker
+          products={chosen}
+          syncError={data.webDraftSyncError}
+          running={webDrafts && running}
+          suspended={!!pending || !!archived}
+          draftOnly={data.webDraftOnly}
+          autoMakeRoom={data.autoMakeRoom}
+          onIssue={openDraftIssue}
+          hasWaitingProducts={chosen.some((p) => isJdProduct(p) && p.jd?.shelfTime === '放入待售')}
           targetPlatform={
             chosen.length &&
             chosen.every(
               (p) =>
-                (isLinkProduct(p) || isJdProduct(p)) && linkTarget(p) === linkTarget(chosen[0]),
+                (webDrafts || isLinkProduct(p) || isJdProduct(p)) &&
+                linkTarget(p) === linkTarget(chosen[0]),
             )
               ? linkTarget(chosen[0])
               : undefined
@@ -1725,10 +1790,23 @@ export default function App() {
             setActiveShopId(shopId);
             setNotice('店铺已保存并选中');
           }}
-          onClose={() => setPicking(false)}
+          onClose={() => setPickerIds(null)}
           onPrepared={startProducts}
         />
       ) : null}
+      {archived && (
+        <ArchivedRecord
+          task={archived}
+          disabled={running}
+          onClose={() => setArchivedId('')}
+          onRestore={(workspace) => {
+            acceptWorkspace(workspace);
+            setArchivedId('');
+            setPickerIds(null);
+            openProgress([archived.id]);
+          }}
+        />
+      )}
       {progressOpen ? (
         <TaskProgress
           data={data}
@@ -1818,36 +1896,6 @@ export default function App() {
               </button>
             </div>
           </div>
-        </div>
-      ) : null}
-      {platformMenu ? (
-        <div
-          className="platform-popover"
-          role="menu"
-          aria-label="选择目标平台"
-          style={{ top: platformMenu.top, left: platformMenu.left }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {PLATFORM_ORDER.map((id) => {
-            const active = platformMenu.current === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={active}
-                className={`platform-popover-item${active ? ' active' : ''}`}
-                onClick={() => {
-                  const targetProduct = platformMenu.product;
-                  setPlatformMenu(null);
-                  if (id !== platformMenu.current) void changeProductPlatform(targetProduct, id);
-                }}
-              >
-                <span className={`platform-dot platform-${id}`} aria-hidden="true" />
-                <span>{platformMeta(id).label}</span>
-              </button>
-            );
-          })}
         </div>
       ) : null}
       {deleteTarget?.length ? (

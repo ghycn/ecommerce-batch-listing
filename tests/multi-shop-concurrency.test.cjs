@@ -296,3 +296,228 @@ test('TaskRunner 受最大并发店铺数限制并自动排队拉起后续店铺
     await fx.cleanup();
   }
 });
+
+const { AgentService } = require('../dist-electron/electron/agent-service');
+const { ModelClient } = require('../dist-electron/electron/model-client');
+
+async function recoveryFixture(
+  t,
+  { saved = false, failAgain = false, consent = true, failureCode = 'form_changed' } = {},
+) {
+  const fx = await createFixture();
+  const { store, dir } = fx;
+  const products = ['1', '2'].map((id) => fx.makeProduct(id, id, '商品' + id));
+  store.saveProducts(products);
+  const ids = {};
+  for (const id of ['A', 'B', 'C']) {
+    store.saveShop(fx.makeShop(id, '店' + id, id + ':1', 'window-' + id), '');
+    ids[id] = prepareTasks(store, { shopId: id, productIds: ['1', '2'] });
+    // 模拟已经切换到页面模式的任务。
+    for (const task of store.all('tasks').filter((v) => v.shopId === id)) {
+      task.executionMode = undefined;
+      store.updateTask(task);
+    }
+  }
+  const events = [],
+    errors = [],
+    pending = [];
+  const agent = new AgentService(
+    store,
+    async (v) => v,
+    async (v) => v,
+    () => runner.isActive,
+    async (task, shop) => ({ available: true, fields: [{ name: '店铺', value: shop.id }] }),
+    async (task, shop, action) => {
+      events.push([shop.id, task.goodsId, action]);
+      return { ok: true, message: '已核对' };
+    },
+  );
+  await agent.save({
+    baseUrl: 'http://localhost:9000/v1',
+    apiKey: '',
+    model: 'test',
+    autoDiagnose: consent,
+    autoReadPage: true,
+    autoRecover: true,
+  });
+  const runner = new TaskRunner(
+    store,
+    dir,
+    () => ({
+      async execute(task, shop, ctx, reuse, restart) {
+        events.push([shop.id, task.code, task.attempt, restart]);
+        if (shop.id !== 'C' && task.code === '1' && (task.attempt === 1 || failAgain)) {
+          ctx.patch({ goodsId: 'g-' + shop.id, ...(saved ? { saveAttemptedAt: 'saved' } : {}) });
+          throw new ExecutionError(failureCode, '页面变化', 'inspect_form');
+        }
+        ctx.patch({ status: 'succeeded' });
+      },
+    }),
+    (err) => errors.push(err),
+    (...args) => agent.recoverInLane(...args),
+    () => 2,
+    agent.pages,
+  );
+  t.mock.method(ModelClient.prototype, 'complete', async (messages, tools, signal) => {
+    const id = JSON.parse(messages[1].content).observedPage.fields[0].value;
+    if (messages.length === 2) {
+      const gate = Promise.withResolvers();
+      pending.push({ id, gate, signal, names: tools.map((t) => t.function.name) });
+      await gate.promise;
+      if (!saved)
+        return {
+          message: {
+            role: 'assistant',
+            tool_calls: [
+              {
+                id: 'wait',
+                type: 'function',
+                function: { name: 'wait_form_ready', arguments: '{}' },
+              },
+            ],
+          },
+        };
+    }
+    return {
+      message: {
+        role: 'assistant',
+        content: JSON.stringify({
+          summary: '已核对' + id,
+          proposals: [
+            { action: saved ? 'readback' : 'resume', reason: '核对', evidence: ['原编号'] },
+          ],
+        }),
+      },
+    };
+  });
+  t.after(async () => {
+    runner.stop();
+    for (const entry of pending) entry.gate.resolve();
+    await waitUntil(() => !runner.isActive);
+    await fx.cleanup();
+  });
+  const task = (id, index = 0) => store.all('tasks').find((v) => v.id === ids[id][index]);
+  return { runner, ids, task, events, pending, errors, store, agent };
+}
+
+test('两店并发纠错占用各自窗口，先恢复的店继续余单并释放名额，另一店暂停不重跑', async (t) => {
+  const { runner, ids, task, events, pending, errors } = await recoveryFixture(t);
+  for (const id of ['A', 'B', 'C']) runner.start(ids[id]);
+  await waitUntil(() => pending.length === 2 || !runner.isActive);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(pending.map((p) => p.id).sort(), ['A', 'B']);
+  assert.equal(task('C').status, 'prepared');
+  assert.throws(() => runner.start(ids.A), /正在执行/);
+  pending.find((p) => p.id === 'B').gate.resolve();
+  await waitUntil(() => task('C', 1).status === 'succeeded');
+  assert.equal(runner.isShopBusy('A'), true);
+  assert.equal(task('B').autoRecoveryCount, 1);
+  assert.equal(task('B').agentDiagnosis.summary, '已核对B');
+  assert.deepEqual(
+    events.filter((e) => e[0] === 'B'),
+    [
+      ['B', '1', 1, false],
+      ['B', 'g-B', 'wait_form_ready'],
+      ['B', '1', 2, false],
+      ['B', '2', 1, false],
+    ],
+  );
+  runner.stop('A');
+  const a = pending.find((p) => p.id === 'A');
+  assert.equal(a.signal.aborted, true);
+  a.gate.resolve();
+  await waitUntil(() => !runner.isActive);
+  assert.equal(task('A').attempt, 1);
+  assert.equal(task('A', 1).status, 'prepared');
+  assert.equal(events.filter((e) => e[0] === 'A').length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('已提交的任务只给读回工具，再失败不二次恢复也不执行余单', async (t) => {
+  const { runner, ids, task, pending, errors } = await recoveryFixture(t, {
+    saved: true,
+    failAgain: true,
+  });
+  runner.start(ids.A);
+  await waitUntil(() => pending.length || !runner.isActive);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(pending[0].names, ['read_task_facts', 'read_form_fields']);
+  pending[0].gate.resolve();
+  await waitUntil(() => !runner.isActive);
+  assert.equal(task('A').agentDiagnosis.automaticAction, 'readback');
+  assert.equal(task('A').saveAttemptedAt, 'saved');
+  assert.equal(task('A').status, 'uncertain');
+  assert.equal(task('A').attempt, 2);
+  assert.equal(task('A', 1).status, 'prepared');
+  assert.equal(pending.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('自动诊断关闭后保留原现场且不调用模型', async (t) => {
+  const { runner, ids, task, pending, errors } = await recoveryFixture(t, { consent: false });
+  runner.start(ids.A);
+  await waitUntil(() => !runner.isActive);
+  assert.deepEqual(errors, []);
+  assert.equal(pending.length, 0);
+  assert.equal(task('A').status, 'awaiting_user');
+  assert.equal(task('A', 1).status, 'prepared');
+});
+
+test('诊断中店铺换绑窗口时丢弃旧回复，不操作新窗口', async (t) => {
+  const { runner, ids, task, pending, events, store, errors } = await recoveryFixture(t);
+  runner.start(ids.A);
+  await waitUntil(() => pending.length === 1);
+  const shop = store.all('shops').find((s) => s.id === 'A');
+  shop.browserProfile.profileId = 'new-window';
+  store.saveShop(shop, '');
+  pending[0].gate.resolve();
+  await waitUntil(() => !runner.isActive);
+  assert.equal(events.length, 1);
+  assert.equal(task('A').attempt, 1);
+  assert.equal(task('A', 1).status, 'prepared');
+  assert.deepEqual(errors, []);
+});
+
+for (const saved of [true, false]) {
+  test(
+    (saved ? '保存待核对' : '原表单超时') + '仅在恢复成功后复用处理步骤，第二店不再调用模型',
+    async (t) => {
+      const { runner, ids, pending, task, events, errors, agent } = await recoveryFixture(t, {
+        saved,
+        failureCode: 'page_timeout',
+      });
+      runner.start(ids.A);
+      await waitUntil(() => pending.length === 1);
+      assert.equal(agent.pages.rules().length, 0);
+      pending[0].gate.resolve();
+      await waitUntil(() => !runner.isActive);
+      assert.equal(task('A').status, 'succeeded');
+      assert.equal(agent.pages.rules().length, 1);
+      assert.equal(agent.pages.rules()[0].scope, 'recovery');
+      runner.start(ids.B);
+      await waitUntil(() => !runner.isActive || pending.length > 1);
+      assert.equal(pending.length, 1);
+      assert.equal(task('B').status, 'succeeded');
+      assert.equal(task('B', 1).status, 'succeeded');
+      assert.equal(task('B').attempt, 2);
+      assert.equal(task('B').agentDiagnosis.automaticAction, saved ? 'readback' : 'resume');
+      assert.equal(task('B').agentDiagnosis.script?.replayed, true);
+      assert.equal(agent.pages.rules()[0].hits, 1);
+      if (!saved)
+        assert.ok(events.some((e) => e[0] === 'B' && e[1] === 'g-B' && e[2] === 'wait_form_ready'));
+      assert.deepEqual(errors, []);
+    },
+  );
+}
+test('恢复失败的步骤不能进入可复用脚本库', async (t) => {
+  const { runner, ids, pending, agent, task } = await recoveryFixture(t, {
+    saved: true,
+    failAgain: true,
+  });
+  runner.start(ids.A);
+  await waitUntil(() => pending.length === 1);
+  pending[0].gate.resolve();
+  await waitUntil(() => !runner.isActive);
+  assert.equal(task('A').status, 'uncertain');
+  assert.equal(agent.pages.rules().length, 0);
+});

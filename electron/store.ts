@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Asset, Product, Shop, Task, TaskUpdate } from '../src/types';
+import { TaskChanges } from './task-changes';
 import { normalizePlatform } from '../src/platforms';
 
 /** flush 与单写入者锁真正用到的文件系统能力；测试可注入替身模拟磁盘故障。 */
@@ -43,6 +44,7 @@ function sleepSync(ms: number) {
 }
 
 export class Store {
+  private readonly taskChanges = new TaskChanges();
   private taskListeners = new Set<(task: TaskUpdate) => void>();
   private lockPath: string | undefined;
   private closed = false;
@@ -274,11 +276,33 @@ export class Store {
     for (const a of assets)
       this.db.run('INSERT OR IGNORE INTO assets(id,json) VALUES (?,?)', [a.id, JSON.stringify(a)]);
   }
+  // 与 all('tasks') 同一事务边界。只在写入成功后推进游标，不用把每件商品的图片和记录常驻内存。
+  readTasksSince(cursor?: string) {
+    const update = this.taskChanges.since(cursor);
+    if (!update.ids)
+      return { cursor: update.cursor, incremental: false, tasks: this.all<Task>('tasks') };
+    const tasks: Task[] = [];
+    if (update.ids.length) {
+      const sql =
+        'SELECT json FROM tasks WHERE id IN (' +
+        update.ids.map(() => '?').join(',') +
+        ') ORDER BY rowid';
+      const statement = this.db.prepare(sql);
+      try {
+        statement.bind(update.ids);
+        while (statement.step()) tasks.push(JSON.parse(String(statement.get()[0])) as Task);
+      } finally {
+        statement.free();
+      }
+    }
+    return { cursor: update.cursor, incremental: true, tasks };
+  }
   saveTasks(tasks: Task[]) {
     this.transaction(() => {
       for (const t of tasks)
         this.db.run('INSERT INTO tasks(id,json) VALUES (?,?)', [t.id, JSON.stringify(t)]);
     });
+    for (const task of tasks) this.taskChanges.record(task.id);
   }
   setTasksCleared(ids: string[], cleared: boolean) {
     if (
@@ -326,6 +350,7 @@ export class Store {
     this.emitTask(task);
   }
   private emitTask(task: Task) {
+    this.taskChanges.record(task.id);
     const { productSnapshot, ...update } = task;
     for (const listener of this.taskListeners) {
       try {

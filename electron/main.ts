@@ -53,11 +53,13 @@ import {
 import { sanitizeProducts, saveCollectedProduct } from './product-service';
 import { ShopService } from './shop-service';
 import { AgentService } from './agent-service';
+import { CollectionBatch, checkCollectionShop, sameCollectionShop } from './collection-batch';
 import { CategoryAttributeAgent, CategoryRecipeStore } from './category-attribute-agent';
 import { AiImageConfigService } from './ai-image-config';
 import { AiImageService } from './ai-image-service';
 import { probeProviderModels, testProviderConnection } from './ai-image-providers';
-import { ModelClient } from './model-client';
+import { detectAgentClis, stopAgentClis } from './agent-cli';
+import { isCli } from '../src/agent-backends';
 import { BridgeSetup, ensureBrowserReady, stageBridgeRuntime } from './bridge-setup';
 import {
   BITBROWSER_DEFAULT_URL,
@@ -95,6 +97,8 @@ import { prepareAutomaticInstall, acknowledgeAutomaticInstall } from './auto-ins
 import { isJdProduct, isTaobaoProduct, usesBrowserLogin } from '../src/domain';
 import type {
   AgentConfigInput,
+  CollectionState,
+  CollectionBatchExport,
   AiImageCommitRequest,
   AiImageGenerateSlotRequest,
   AiImagePlanRequest,
@@ -142,6 +146,7 @@ let agent: AgentService;
 let mcpServer: LocalMcpServer;
 let shopLoginBusy = false;
 let lastLoginShopId = '';
+let collectionBatch: CollectionBatch;
 let collector: ShopCollector;
 let taobaoCollector: TaobaoCollector;
 let douyinCollector: DouyinCollector;
@@ -503,50 +508,14 @@ else {
       const decryptSettingSecret = async (secret: string) =>
         (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result;
       const categoryAdaptation = new CategoryAdaptationStore(store);
-      const getAgentModelClient = async () => {
-        const row = store.setting<{ baseUrl?: string; model?: string }>('agent');
-        if (!row?.value?.baseUrl || !row?.value?.model || !row.secret) return null;
-        const apiKey = await decryptSettingSecret(row.secret);
-        return new ModelClient({
-          baseUrl: row.value.baseUrl,
-          model: row.value.model,
-          apiKey,
-        });
-      };
+      const getAgentModelClient = () => agent.modelClient();
       const categoryRecipes = new CategoryRecipeStore(app.getPath('userData'));
       const categoryAgent = new CategoryAttributeAgent(categoryRecipes, async () => {
-        const row = store.setting<{
-          baseUrl?: string;
-          model?: string;
-          autoAdaptNewCategory?: boolean;
-          autoActivateVerified?: boolean;
-        }>('agent');
-        if (!row?.value?.baseUrl || !row?.value?.model) return null;
-        let apiKey = '';
-        if (row.secret) {
-          try {
-            apiKey = await decryptSettingSecret(row.secret);
-          } catch {
-            return null;
-          }
-        }
-        const local = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(
-          row.value.baseUrl,
-        );
-        if (!local && !apiKey) return null;
-        return {
-          enabled: row.value.autoAdaptNewCategory ?? true,
-          autoActivateVerified: row.value.autoActivateVerified ?? false,
-          model: row.value.model,
-          apiKey,
-          complete(messages, tools, signal, options) {
-            return new ModelClient({
-              baseUrl: row.value.baseUrl!,
-              model: row.value.model!,
-              apiKey,
-            }).complete(messages, tools, signal, options);
-          },
-        };
+        const config = agent.config();
+        if (!config.autoAdaptNewCategory) return null;
+        const client = await getAgentModelClient().catch(() => null);
+        if (!client) return null;
+        return { ...client, enabled: true, autoActivateVerified: config.autoActivateVerified };
       });
       const platforms = new PlatformRegistry(
         app.getPath('userData'),
@@ -562,6 +531,15 @@ else {
           saved?.value?.maxConcurrentShops ?? DEFAULT_MAX_CONCURRENT_SHOPS,
         );
       };
+      agent = new AgentService(
+        store,
+        timedEncryption,
+        async (secret) =>
+          (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result,
+        () => runner.isActive || shopLoginBusy || activeCollector?.busy || collectionBatch?.busy,
+        (t, s) => platforms.forShop(s).inspectDiagnosis(t, s),
+        (t, s, name) => platforms.forShop(s).recoverPage(t, s, name),
+      );
       runner = new TaskRunner(
         store,
         app.getPath('userData'),
@@ -577,38 +555,27 @@ else {
             '本机任务状态无法保存，请保留应用数据并检查磁盘空间或文件权限。已尝试保存的商品须先核对原草稿。',
           );
         },
-        undefined,
+        (task, shop, signal) => agent.recoverInLane(task, shop, signal),
         readMaxConcurrentShops,
+        agent.pages,
       );
       runner.recover();
-      agent = new AgentService(
-        store,
-        timedEncryption,
-        async (secret) =>
-          (await safeStorage.decryptStringAsync(Buffer.from(secret, 'base64'))).result,
-        () => runner.isActive || shopLoginBusy || collector?.busy,
-        (t, s) => platforms.forShop(s).inspectDiagnosis(t, s),
-        (t, s, name) => platforms.forShop(s).recoverPage(t, s, name),
-      );
       agent.recover();
       const aiImageConfig = new AiImageConfigService(store, timedEncryption, decryptSettingSecret);
       const aiImageService = new AiImageService(store, aiImageConfig, assetsDir, {
         getTextPlanner: () => {
-          const row = store.setting<{ baseUrl?: string; model?: string }>('agent');
-          if (!row?.value?.baseUrl || !row?.value?.model || !row.secret) return undefined;
+          const config = agent.config();
+          if (!isCli(config.provider) && (!config.baseUrl || !config.model)) return undefined;
           return {
             async complete(messages, tools, signal) {
-              const apiKey = await decryptSettingSecret(row.secret);
-              const client = new ModelClient({
-                baseUrl: row.value.baseUrl!,
-                model: row.value.model!,
-                apiKey,
-              });
+              const client = await getAgentModelClient();
+              if (!client) throw Error('尚未配置 Agent 文本模型');
               return client.complete(messages, tools, signal);
             },
           };
         },
         getVisionBackend: async () => {
+          if (isCli(agent.config().provider)) return undefined;
           const row = store.setting<{ baseUrl?: string; model?: string }>('agent');
           if (!row?.value?.baseUrl || !row?.value?.model || !row.secret) return undefined;
           const apiKey = await decryptSettingSecret(row.secret);
@@ -644,7 +611,8 @@ else {
           shopLoginBusy ||
           importing ||
           exporting ||
-          collector?.busy
+          activeCollector?.busy ||
+          collectionBatch?.busy
         )
           throw Error('请等待商品任务、登录及资料处理结束后再更新');
       };
@@ -1119,144 +1087,103 @@ else {
         return assets;
       });
       const guardAgent = () => {
-        if (activeCollector?.busy) throw new Error('正在采集店铺商品，请等待采集结束或停止采集');
+        if (activeCollector?.busy || collectionBatch?.busy)
+          throw new Error('正在采集店铺商品，请等待采集结束或停止采集');
         if (shopLoginBusy) throw new Error('正在登录并核对店铺，请等待登录结束');
         if (agent.busy) throw new Error('Agent 正在读取和诊断任务，请等待诊断结束');
       };
-      collector = new ShopCollector(
-        path.join(app.getPath('userData'), 'collection-cache'),
-        resource('templates', '商品资料模板.xlsx'),
-        decryptShopPassword,
-        (state) => {
-          if (window && !window.isDestroyed()) window.webContents.send('collection:changed', state);
-        },
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'pdd',
-            ),
-      );
-      // 淘宝侧与拼多多同一套语义（列表采集 → 勾选导出含图 Excel），
-      // 只是模板换成淘宝版、校验按 taobao 平台。
-      taobaoCollector = new TaobaoCollector(
-        path.join(app.getPath('userData'), 'collection-cache'),
-        resource('templates', '淘宝商品资料模板.xlsx'),
-        decryptShopPassword,
-        (state) => {
-          if (window && !window.isDestroyed()) window.webContents.send('collection:changed', state);
-        },
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'taobao',
-            ),
-      );
-      // 抖店与拼多多/淘宝同一套语义（读在售列表 → 勾选导出含图 Excel）。
-      // 导出用的是抖店版商品资料模板，所以模板路径与缓存目录都要传进去。
-      douyinCollector = new DouyinCollector(
-        path.join(app.getPath('userData'), 'collection-cache'),
-        resource('templates', '抖店商品资料模板.xlsx'),
-        decryptShopPassword,
-        (state) => {
-          if (window && !window.isDestroyed()) window.webContents.send('collection:changed', state);
-        },
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'douyin',
-            ),
-      );
-      jdCollector = new JdCollector(
-        path.join(app.getPath('userData'), 'collection-cache'),
-        resource('templates', '京东商品资料模板.xlsx'),
-        decryptShopPassword,
-        (state) => {
-          if (window && !window.isDestroyed()) window.webContents.send('collection:changed', state);
-        },
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'jd',
-            ),
-      );
+      const findCollectionShop = (id: string) => store.all<Shop>('shops').find((s) => s.id === id);
+      const templates: Record<PlatformId, string> = {
+        pdd: '商品资料模板.xlsx',
+        taobao: '淘宝商品资料模板.xlsx',
+        douyin: '抖店商品资料模板.xlsx',
+        jd: '京东商品资料模板.xlsx',
+      };
+      const collectionArgs = (
+        platform: PlatformId,
+        channel: 'single' | 'batch' | 'mcp' = 'single',
+        notify?: (state: CollectionState) => void,
+      ) => {
+        const emit =
+          notify ??
+          ((state: CollectionState) => {
+            if (channel === 'single' && window && !window.isDestroyed())
+              window.webContents.send('collection:changed', state);
+          });
+        const cache = channel === 'single' ? 'collection-cache' : 'collection-cache-' + channel;
+        return [
+          path.join(app.getPath('userData'), cache),
+          resource('templates', templates[platform]),
+          decryptShopPassword,
+          emit,
+          (shop: Shop) =>
+            normalizePlatform(shop.platform) === platform &&
+            sameCollectionShop(findCollectionShop(shop.id), shop),
+          agent.pages,
+        ] as const;
+      };
+      collector = new ShopCollector(...collectionArgs('pdd'));
+      taobaoCollector = new TaobaoCollector(...collectionArgs('taobao'));
+      douyinCollector = new DouyinCollector(...collectionArgs('douyin'));
+      jdCollector = new JdCollector(...collectionArgs('jd'));
       activeCollector = collector;
-      const mcpCacheDir = path.join(app.getPath('userData'), 'collection-cache-mcp');
-      mcpPddCollector = new ShopCollector(
-        mcpCacheDir,
-        resource('templates', '商品资料模板.xlsx'),
-        decryptShopPassword,
-        () => {},
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'pdd',
-            ),
+      mcpPddCollector = new ShopCollector(...collectionArgs('pdd', 'mcp'));
+      mcpTaobaoCollector = new TaobaoCollector(...collectionArgs('taobao', 'mcp'));
+      mcpDouyinCollector = new DouyinCollector(...collectionArgs('douyin', 'mcp'));
+      mcpJdCollector = new JdCollector(...collectionArgs('jd', 'mcp'));
+      const collectors = {
+        pdd: ShopCollector,
+        taobao: TaobaoCollector,
+        douyin: DouyinCollector,
+        jd: JdCollector,
+      };
+      collectionBatch = new CollectionBatch(
+        findCollectionShop,
+        (platform, notify) => {
+          const Reader = collectors[platform];
+          return new Reader(...collectionArgs(platform, 'batch', notify));
+        },
+        readMaxConcurrentShops,
+        (state) => {
+          if (window && !window.isDestroyed())
+            window.webContents.send('collection:batch-changed', state);
+        },
       );
-      mcpTaobaoCollector = new TaobaoCollector(
-        mcpCacheDir,
-        resource('templates', '淘宝商品资料模板.xlsx'),
-        decryptShopPassword,
-        () => {},
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'taobao',
-            ),
+      const checkBatch = () => {
+        guardAgent();
+        if (runner.isActive || linkCollector.busy)
+          throw Error('请等待商品任务或链接采集结束，再采集店铺');
+      };
+      handler('collection:batch-state', () => collectionBatch.state());
+      handler(
+        'collection:batch-list',
+        async (ids: string[]) => {
+          checkBatch();
+          await collectionBatch.list(ids);
+        },
+        true,
       );
-      mcpDouyinCollector = new DouyinCollector(
-        mcpCacheDir,
-        resource('templates', '抖店商品资料模板.xlsx'),
-        decryptShopPassword,
-        () => {},
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'douyin',
-            ),
+      handler(
+        'collection:batch-export',
+        async (input: CollectionBatchExport) => {
+          checkBatch();
+          await collectionBatch.export(input, async () => {
+            const result = await dialog.showOpenDialog(window!, {
+              title: '选择保存目录，每店单独导出到新文件夹',
+              properties: ['openDirectory', 'createDirectory'],
+            });
+            if (result.canceled) return;
+            return result.filePaths[0];
+          });
+        },
+        true,
       );
-      mcpJdCollector = new JdCollector(
-        mcpCacheDir,
-        resource('templates', '京东商品资料模板.xlsx'),
-        decryptShopPassword,
-        () => {},
-        (shop) =>
-          store
-            .all<Shop>('shops')
-            .some(
-              (current) =>
-                current.id === shop.id &&
-                current.updatedAt === shop.updatedAt &&
-                normalizePlatform(current.platform) === 'jd',
-            ),
-      );
+      handler('collection:batch-cancel', (id?: string) => collectionBatch.cancel(id));
+      handler('collection:batch-folder', async () => {
+        const dir = collectionBatch.directory;
+        if (!dir || !fs.existsSync(dir)) throw Error('导出目录不存在');
+        if (await shell.openPath(dir)) throw Error('未能打开导出目录');
+      });
       handler('links:collect', (input) => {
         if (input?.useBrowser) {
           guardAgent();
@@ -1268,6 +1195,7 @@ else {
           assetsDir(),
           app.getPath('downloads'),
           bridgeSetup,
+          agent.pages,
         );
       });
       handler('links:cancel', () => linkCollector.cancel());
@@ -1278,13 +1206,10 @@ else {
         async (id: unknown) => {
           guardAgent();
           if (runner.isActive) throw Error('请等待当前商品任务结束，再采集店铺');
-          const shop = store.all<Shop>('shops').find((s) => s.id === id);
-          const platform = normalizePlatform(shop?.platform);
-          // 抖店采集只读已登录的浏览器，不需要保存密码；拼多多/淘宝要驱动登录，仍然强制。
-          if (!shop) throw Error('没有找到这家店铺');
-          if (!shop.credentialsSaved && platform !== 'douyin')
-            throw Error('请先到店铺管理保存账号密码');
-          requireEnabledPlatform(shop.platform);
+          const shop = checkCollectionShop(
+            typeof id === 'string' ? findCollectionShop(id) : undefined,
+          );
+          const platform = normalizePlatform(shop.platform);
           activeCollector =
             platform === 'taobao'
               ? taobaoCollector
@@ -1453,7 +1378,7 @@ else {
           try {
             const saved = await orderCollector.bind(store, id, async (shop) => {
               const identity = await platforms.forShop(shop).verifyLogin(shop, 'check', () => {});
-              return { douyinShopId: identity?.douyinShopId };
+              return identity;
             });
             return saved.id;
           } finally {
@@ -1798,6 +1723,13 @@ else {
         },
         true,
       );
+      handler('agent:scripts', () => agent.pages.library());
+      handler(
+        'agent:update-script',
+        (input: import('../src/types').PageScriptChange) => agent.pages.manage(input),
+        true,
+      );
+      handler('agent:clis', () => detectAgentClis());
       handler('agent:config', () => agent.config());
       handler('agent:save', (input: AgentConfigInput) => agent.save(input), true);
       handler('agent:test', (input: AgentConfigInput) => agent.test(input));
@@ -1984,20 +1916,7 @@ else {
       const copilotService = new CopilotService({
         store,
         adaptationStore: categoryAdaptation,
-        getModelClient: async () => {
-          const row = store.setting<{ baseUrl?: string; model?: string }>('agent');
-          if (!row?.value?.baseUrl || !row?.value?.model || !row.secret) return null;
-          const apiKey = await decryptSettingSecret(row.secret);
-          const client = new ModelClient({
-            baseUrl: row.value.baseUrl,
-            model: row.value.model,
-            apiKey,
-          });
-          return {
-            modelName: row.value.model,
-            complete: (m, t, s, o) => client.complete(m, t, s, o),
-          };
-        },
+        getModelClient: getAgentModelClient,
         probeAndAdaptCategory,
         getVisionBackend: async () => {
           try {
@@ -2018,6 +1937,7 @@ else {
           } catch {
             // 回退到设置页的 Agent 多模态模型
           }
+          if (isCli(agent.config().provider)) return null;
           const row = store.setting<{ baseUrl?: string; model?: string }>('agent');
           if (!row?.value?.baseUrl || !row?.value?.model || !row.secret) return null;
           const apiKey = await decryptSettingSecret(row.secret);
@@ -2586,10 +2506,7 @@ else {
             const shop = store.all<Shop>('shops').find((s) => s.id === shopId);
             if (!shop) throw new Error(`未找到目标店铺：${shopId}`);
             const platform = normalizePlatform(shop.platform);
-            if (!shop.credentialsSaved && platform !== 'douyin') {
-              throw new Error('请先到店铺管理保存该店铺的账号密码');
-            }
-            requireEnabledPlatform(shop.platform);
+            checkCollectionShop(shop);
             // 使用 MCP 专用隔离采集器，绝不修改桌面 UI 的 activeCollector 或推送 collection:changed。
             const targetCollector =
               platform === 'taobao'
@@ -2616,10 +2533,7 @@ else {
             const shop = store.all<Shop>('shops').find((s) => s.id === shopId);
             if (!shop) throw new Error(`未找到目标店铺：${shopId}`);
             const platform = normalizePlatform(shop.platform);
-            if (!shop.credentialsSaved && platform !== 'douyin') {
-              throw new Error('请先到店铺管理保存该店铺的账号密码');
-            }
-            requireEnabledPlatform(shop.platform);
+            checkCollectionShop(shop);
             const mcpBase = path.join(app.getPath('userData'), 'collection-cache-mcp');
             fs.mkdirSync(mcpBase, { recursive: true, mode: 0o700 });
             const tempDir = fs.mkdtempSync(path.join(mcpBase, 'detail-'));
@@ -2834,9 +2748,18 @@ else {
     mcpPddCollector?.cancel();
     mcpTaobaoCollector?.cancel();
     mcpDouyinCollector?.cancel();
+    mcpJdCollector?.cancel();
     activeCollector?.cancel();
+    collectionBatch?.cancel();
     if (updateTimer) clearInterval(updateTimer);
     updater?.cancel();
+    runner?.stop();
+    stopAgentClis();
+    try {
+      agent?.pages.flush();
+    } catch {
+      /* 退出时统计写入失败不应阻止关闭资料库。 */
+    }
     store?.close();
   });
 }

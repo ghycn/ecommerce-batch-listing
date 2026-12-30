@@ -734,7 +734,11 @@ export async function saveImageBytes(
     format: size.type === 'png' ? 'png' : 'jpg',
   };
 }
-export async function validateLocalImageFiles(p: Product, directory: string): Promise<void> {
+export async function validateLocalImageFiles(
+  p: Product,
+  directory: string,
+  checked = new Map<string, Promise<Asset>>(),
+): Promise<void> {
   const groups = [
     ['main', p.main],
     ['detail', p.detail],
@@ -743,17 +747,17 @@ export async function validateLocalImageFiles(p: Product, directory: string): Pr
     ['whiteBg', p.whiteBg || []],
     ['usp', p.usp || []],
   ] as const;
-  const checked = new Map<string, Asset>();
   for (const [kind, names] of groups)
     for (const name of names as string[]) {
       const declared = p.images[name];
       if (!declared || !/^[a-f0-9]{64}$/.test(declared.id))
         throw Error(`商品图片缺失或标识无效：${name}`);
-      let actual = checked.get(declared.id);
-      if (!actual) {
-        actual = await inspectImageFile(path.join(directory, declared.id), name);
-        checked.set(declared.id, actual);
+      let reading = checked.get(declared.id);
+      if (!reading) {
+        reading = inspectImageFile(path.join(directory, declared.id), name);
+        checked.set(declared.id, reading);
       }
+      const actual = await reading;
       if (
         actual.id !== declared.id ||
         actual.bytes !== declared.bytes ||

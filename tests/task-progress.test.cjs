@@ -136,3 +136,24 @@ test('timeline keeps one row per stage and reflects the latest attempt', () => {
 test('timeline is empty before the first stage starts', () => {
   assert.deepEqual(executionTimeline(task('three', 'prepared')), []);
 });
+
+test('相同阶段多个不同动作都可见，耗时涵盖保存前、保存和回查，重试总时长单独保留', () => {
+  const { draftElapsed } = require('../dist-electron/src/task-progress');
+  const t = task('clock', 'succeeded', {
+    attempt: 2,
+    runElapsedMs: 1400,
+    timings: [
+      { name: '载入类目', step: 'form', attempt: 1, status: 'failed', durationMs: 315 },
+      { name: '载入类目', step: 'form', attempt: 2, status: 'done', durationMs: 260 },
+      { name: '核对品牌', step: 'form', attempt: 2, status: 'done', durationMs: 45 },
+      { name: '提交草稿', step: 'save', attempt: 2, status: 'done', durationMs: 590 },
+      { name: '查回执', step: 'saved_fields', attempt: 2, status: 'done', durationMs: 360 },
+    ],
+  });
+  const line = executionTimeline(t);
+  assert.equal(line.length, 4);
+  assert.equal(new Set(line.map((i) => i.key)).size, 4);
+  assert.equal(line[0].label, '载入类目');
+  assert.equal(line[1].label, '核对品牌');
+  assert.deepEqual(draftElapsed(t), { attemptMs: 1400, saveMs: 590, verifyMs: 360, stepsMs: 1570 });
+});

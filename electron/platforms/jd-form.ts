@@ -179,7 +179,21 @@ export function jdSelectOption(
       .replace(/\[-?\d+\](?:-.+)?$/, '')
       .trim() === target ||
     (/^\d+小时$/.test(target) && value.trim() === target + '发货');
-  if (matches(input.value) && input.getAttribute('aria-expanded') !== 'true') return 'selected';
+  if (input.getAttribute('aria-expanded') !== 'true') {
+    if (matches(input.value)) return 'selected';
+    // 京麦有时只显示品牌编号，此时标题前的只读品牌栏保留实际名称。
+    if (
+      /^-?\d+$/.test(input.value.trim()) &&
+      /^(商品)?品牌$/.test(boxes[0].querySelector('label')?.innerText.trim() || '')
+    ) {
+      const names = [
+        ...document.querySelectorAll<HTMLInputElement>(
+          '.shop-title__fill input[readonly]:not([placeholder="请输入商品标题"])',
+        ),
+      ].filter(shown);
+      if (names.length === 1 && names[0].value.trim() === target) return 'selected';
+    }
+  }
   if (step === 'open') {
     if (input.getAttribute('aria-expanded') !== 'true') input.click();
     return 'opened';
@@ -288,8 +302,36 @@ export function openJdDraftRow(title: string, attemptedAt: string, brand = '') {
     (b) => b.getClientRects().length && !b.disabled && b.innerText.trim() === '编辑',
   );
   if (edit.length !== 1) return false;
-  edit[0].click();
-  return 'opened';
+  // 仅在本次同步点击内接住京麦提供的编辑地址，后续由桥接在原页导航。
+  const original = window.open;
+  const destinations: string[] = [];
+  window.open = (url) => {
+    destinations.push(String(url || ''));
+    return null;
+  };
+  try {
+    edit[0].click();
+  } finally {
+    window.open = original;
+  }
+  if (!destinations.length) return 'opened';
+  if (destinations.length !== 1) return 'invalid';
+  try {
+    const url = new URL(destinations[0], location.href);
+    if (
+      url.origin !== 'https://wares-jdm.jd.com' ||
+      url.username ||
+      url.password ||
+      !['/popPublish/', '/newPublish/'].includes(url.pathname) ||
+      url.searchParams.getAll('draftId').length !== 1 ||
+      !/^\d+$/.test(url.searchParams.get('draftId') || '') ||
+      ['wareId', 'productId'].some((k) => url.searchParams.has(k))
+    )
+      return 'invalid';
+    return { draftUrl: url.href };
+  } catch {
+    return 'invalid';
+  }
 }
 
 export function jdDraftFacts() {
@@ -317,7 +359,7 @@ export function jdDraftFacts() {
   );
   url.searchParams.delete('logUuid');
   const category = document.querySelector<HTMLElement>('#category-name')?.innerText.trim() || '';
-  const brand =
+  let brand =
     [...document.querySelectorAll<HTMLElement>('.jd-form-item')]
       .find(
         (e) =>
@@ -327,5 +369,13 @@ export function jdDraftFacts() {
       ?.querySelector<HTMLInputElement>('.jd-select input')
       ?.value.trim()
       .replace(/\[-?\d+\]$/, '') || '';
+  if (/^-?\d+$/.test(brand)) {
+    const names = [
+      ...document.querySelectorAll<HTMLInputElement>(
+        '.shop-title__fill input[readonly]:not([placeholder="请输入商品标题"])',
+      ),
+    ].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
+    if (names.length === 1 && names[0].value.trim()) brand = names[0].value.trim();
+  }
   return { id, title, code, main, detail, category, brand, formUrl: url.href };
 }

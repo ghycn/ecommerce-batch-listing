@@ -1,0 +1,644 @@
+/* 1. 编辑 / 确认商品资料弹窗：左侧商品栏（缩略图 + 顶部统计 + 悬浮纯白选中卡） */
+.product-editor-modal .recognition-list,
+.recognition-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: #f5f5f7;
+  border-right: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.recognition-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--rule-soft);
+  background: #f5f5f7;
+  flex-shrink: 0;
+}
+
+.recognition-list-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.recognition-list-head span {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.recognition-list-items {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.product-editor-modal .recognition-item,
+.recognition-item {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  transition:
+    background-color 140ms var(--ease),
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.product-editor-modal .recognition-item:hover:not(.active):not(:disabled),
+.recognition-item:hover:not(.active):not(:disabled) {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: var(--rule);
+}
+
+.product-editor-modal .recognition-item.active,
+.product-editor-modal .recognition-item.active:hover,
+.recognition-item.active,
+.recognition-item.active:hover {
+  background: #ffffff;
+  border-color: var(--brand-border);
+  box-shadow:
+    0 2px 6px rgba(24, 24, 27, 0.05),
+    0 0 0 1px rgba(37, 83, 198, 0.08);
+}
+
+.recognition-item > span.recognition-thumb {
+  width: 38px;
+  height: 38px;
+  margin: 0;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: #ffffff;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.recognition-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.recognition-item > span.recognition-item-body {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: normal;
+}
+
+.recognition-item-body strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.38;
+  color: var(--ink);
+}
+
+.recognition-item.active .recognition-item-body strong {
+  font-weight: 600;
+}
+
+.recognition-item-code {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recognition-item-body .status {
+  margin-top: 2px;
+  align-self: flex-start;
+}
+
+/* 2. 选择店铺弹窗：平台字标 + 后台绑定 ID + 选中高亮 */
+.shop-options {
+  display: grid;
+  gap: 8px;
+}
+
+.shop-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: #ffffff;
+  cursor: pointer;
+  transition:
+    border-color 140ms var(--ease),
+    background-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.shop-option:hover:not(.disabled) {
+  border-color: #d4d4d8;
+  background: #fafafc;
+}
+
+.shop-option.selected,
+.shop-option.selected:hover {
+  border-color: var(--brand-border);
+  background: #f6f9ff;
+  box-shadow: 0 0 0 1px rgba(37, 83, 198, 0.12);
+}
+
+.shop-option.disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  background: #fafafa;
+}
+
+.shop-option input[type='radio'] {
+  accent-color: var(--brand);
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.shop-option .platform-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.shop-option .shop-option-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shop-option .shop-option-body strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.shop-option .shop-option-body span {
+  display: inline;
+  margin: 0;
+}
+
+.shop-option .shop-option-body .shop-option-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop-option .shop-option-body .shop-option-platform {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--l2);
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.shop-option .shop-option-body .shop-option-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-option .shop-option-body .shop-option-sep {
+  opacity: 0.5;
+}
+
+.shop-option .shop-option-body .shop-option-bound {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.shop-option .shop-option-body .shop-option-unbound {
+  color: var(--warn);
+}
+
+/* 3. 执行进度弹窗：左侧任务队列 + 右侧步骤时间线 */
+.execution-products {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: #f5f5f7;
+  border-right: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.execution-queue-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--rule-soft);
+  flex-shrink: 0;
+}
+
+.execution-queue-label {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.execution-queue-count {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.execution-products ol {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.execution-product {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  transition:
+    background-color 140ms var(--ease),
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.execution-product:hover:not(.selected) {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: var(--rule);
+}
+
+.execution-product.selected,
+.execution-product.selected:hover {
+  background: #ffffff;
+  border-color: var(--brand-border);
+  box-shadow:
+    0 2px 6px rgba(24, 24, 27, 0.05),
+    0 0 0 1px rgba(37, 83, 198, 0.08);
+}
+
+.execution-thumb {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: #ffffff;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.execution-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
+
+.execution-thumb-index {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.execution-thumb-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.execution-thumb.is-done .execution-thumb-badge {
+  color: var(--ok);
+  border-color: #bbf7d0;
+  background: var(--green-bg);
+}
+
+.execution-thumb.is-active .execution-thumb-badge {
+  color: var(--brand);
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+}
+
+.execution-thumb.is-error .execution-thumb-badge {
+  color: var(--bad);
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.execution-product-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.execution-product-body strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.execution-product.selected .execution-product-body strong {
+  font-weight: 600;
+}
+
+.execution-product .execution-product-body small {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.execution-duration,
+.execution-step small,
+.execution-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.execution-step {
+  padding: 9px 12px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.execution-step.running {
+  border-color: var(--brand-border);
+  background: #f6f9ff;
+}
+
+.execution-step.running .execution-step-icon {
+  color: var(--brand);
+}
+
+.execution-step.done .execution-step-icon {
+  color: var(--ok);
+}
+
+.execution-step.failed,
+.execution-step.interrupted {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.execution-step.failed .execution-step-icon,
+.execution-step.interrupted .execution-step-icon {
+  color: var(--bad);
+}
+
+.execution-step small {
+  white-space: nowrap;
+}
+
+.mcp-error-note {
+  color: var(--bad) !important;
+}
+
+.settings-row.settings-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.settings-row-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+}
+
+.mcp-config-drawer {
+  margin-left: 52px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: #f8f9fb;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-config-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.mcp-config-steps code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef0f4;
+  color: var(--ink);
+}
+
+.mcp-config-code {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: #ffffff;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-x: auto;
+  user-select: text;
+}
+
+.mcp-drawer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.mcp-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-stop-btn {
+  color: var(--ink-2);
+}
+
+.mcp-stop-btn:hover:not(:disabled) {
+  color: var(--bad);
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+/* ==========================================================================
+   全屏与宽屏模式自适应优化（1520px+ / 1920x1080 / 2K / 4K）
+   ========================================================================== */
+
+/* 设置与隔离测试页在宽屏下始终水平居中，不再偏左留大块空白 */
+.settings,
+.settings.sandbox {
+  width: 100%;
+  max-width: 1120px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (min-width: 1520px) {
+  /* 侧栏在大屏上略微加宽，视觉比例更稳 */
+  .sidebar {
+    width: 256px;
+  }
+
+  /* 主内容区留出舒展外边距，所有主业务容器居中限宽至 1400px，避免表格列拉得过散 */
+  main {
+    padding: 28px 40px 44px;
+  }
+
+  main > .page-heading,
+  main > .execution-banner,
+  main > .products-onboarding,
+  main > .library-card,
+  main > .batch-bar,
+  main > .records,
+  main > .accounts,
+  main > .collection,
+  main > div:not(.drag-overlay):not(.toast):not(.platform-popover),
+  main > section:not(.settings) {
+    width: 100%;
+    max-width: 1400px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  /* 商品资料页在大屏下放宽标题列最大宽度，减少不必要的折行 */
+  .products-table .product-title,
+  .products-table .product-cell strong,
+  .products-table .title-text {
+    max-width: 560px;
+  }
+
+  /* 大屏下宽幅多栏弹窗（编辑商品资料 / 执行进度）同步舒展，充分利用屏幕空间 */
+  .modal.wide,
+  .modal.product-editor-modal,
+  .modal.execution-modal {
+    width: min(1240px, calc(100vw - 96px));
+    max-width: calc(100vw - 96px);
+  }
+
+  .product-editor-modal .recognition-layout {
+    grid-template-columns: 272px minmax(0, 1fr);
+  }
+
+  .execution-layout {
+    grid-template-columns: 288px minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 2048px) {
+  main {
+    padding: 32px 56px 52px;
+  }
+
+  main > .page-heading,
+  main > .execution-banner,
+  main > .products-onboarding,
+  main > .library-card,
+  main > .batch-bar,
+  main > .records,
+  main > .accounts,
+  main > .collection,
+  main > div:not(.drag-overlay):not(.toast):not(.platform-popover),
+  main > section:not(.settings) {
+    max-width: 1520px;
+  }
+}
+
+.batch-bar .button.batch-danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(252, 165, 165, 0.42);
+  color: #fee2e2;
+}
+
+.batch-bar .button.batch-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.88);
+  border-color: rgba(252, 165, 165, 0.65);
+  color: #ffffff;
+}

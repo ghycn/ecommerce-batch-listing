@@ -5,6 +5,7 @@ import { BrowserBridge } from '../browser-bridge';
 import { ExecutionError, type ExecutionContext } from '../execution';
 import { TAOBAO_LOGIN_URL, TAOBAO_WORKBENCH, TaobaoLogin } from './taobao-login';
 import { shopIdentityMessage } from './taobao-identity';
+import { verifyTaobaoReceipt } from './taobao-receipt';
 import { platformMeta } from '../../src/platforms';
 import {
   TAOBAO_C_ITEM_EDIT,
@@ -38,18 +39,20 @@ const stages: Record<string, TaskStep> = {
   打开千牛登录页: 'login',
   等待人工登录: 'login',
   核对千牛后台店铺: 'login',
-  读回草稿: 'draft_list',
+  核对仓库商品: 'draft_list',
 };
 
 export class TaobaoAdapter {
-  private bridge = new BrowserBridge(TAOBAO_WORKBENCH, TAOBAO_TRUSTED_ORIGINS);
+  private bridge: BrowserBridge;
   private context!: ExecutionContext;
   private task!: Task;
   constructor(
     private directory: string,
     private decrypt: (shop: Shop) => Promise<string>,
     private categoryAgent?: CategoryAttributeAgent,
-  ) {}
+  ) {
+    this.bridge = new BrowserBridge(TAOBAO_WORKBENCH, TAOBAO_TRUSTED_ORIGINS, directory);
+  }
 
   private guard() {
     this.context.guard();
@@ -125,6 +128,9 @@ export class TaobaoAdapter {
       guard: () => this.guard(),
       check: (key, status, message) => this.setCheck(key, status, message),
       categoryAgent: this.categoryAgent,
+      categoryRoute: this.context.categoryRoute,
+      ensureRoom: this.context.ensureTaobaoRoom,
+      locateField: this.context.locateTaobaoField,
     };
   }
 
@@ -139,20 +145,21 @@ export class TaobaoAdapter {
         await this.bridge
           .eval<{ found: boolean; text: string; empty: boolean }>(
             `(() => {
+            if(location.origin!=='https://myseller.taobao.com'||location.pathname!=='/home.htm/SellManage/in_stock')return {found:false,text:'',empty:false};
             const text=document.body.innerText||'';
             const rows=[...document.querySelectorAll('table tbody tr')].filter(e=>e.getClientRects().length);
             const hit=rows.map(e=>(e.innerText||'').replace(/\\s+/g,' ').trim()).filter(v=>v.match(/\\d+/g)?.includes(${JSON.stringify(goodsId)}));
-            return {found:hit.length>0,text:hit[0]||'',empty:/没有数据/.test(text)};
+            return {found:hit.length===1,text:hit[0]||'',empty:/没有数据/.test(text)};
           })()`,
           )
           .then((state) => (state.found || state.empty ? state : false)),
       30000,
-      `未能在草稿箱读到商品 ${goodsId}`,
+      `未能在仓库读到商品 ${goodsId}`,
     );
     if (!row.found)
       throw new ExecutionError(
         'save_uncertain',
-        `草稿箱里找不到商品 ${goodsId}，请人工核对该商品是否已保存`,
+        `仓库里找不到商品 ${goodsId}，请人工核对该商品是否已保存`,
         'readback',
       );
     this.patch(
@@ -167,18 +174,56 @@ export class TaobaoAdapter {
           title: t.title,
           verifiedAt: new Date().toISOString(),
         },
-        phase: '草稿已读回',
+        phase: '仓库已读回',
         message: row.text.slice(0, 200),
       },
-      `草稿箱已确认：${row.text.slice(0, 120)}`,
+      `仓库已确认：${row.text.slice(0, 120)}`,
     );
-    this.setCheck('qualification', 'not_applicable', '本任务仅保存草稿，未执行最终发布审核');
+    this.setCheck('qualification', 'not_applicable', '已核对仓库商品，未执行上架销售');
+  }
+
+  async readDraftReceipt(t: Task, shop: Shop) {
+    if (
+      !t.saveAttemptedAt ||
+      !t.webDraftOnly ||
+      t.webWarehouseOnly ||
+      shop.platform !== 'taobao' ||
+      t.platform !== 'taobao' ||
+      shop.id !== t.shopId ||
+      shop.name !== t.shopName ||
+      shop.browserProfile?.profileId !== shop.id
+    )
+      return null;
+    if (!(await this.bridge.restoreOrderWorkTab(shop.browserProfile))) return null;
+    const result = await verifyTaobaoReceipt(this.bridge, t);
+    if (result) this.bridge.confirmSavedWorkTab();
+    return result;
   }
 
   async execute(t: Task, shop: Shop, context: ExecutionContext, reuseTab = false, restart = false) {
     this.context = context;
     this.task = t;
     this.guard();
+    if (t.webDraftOnly && (t.saveAttemptedAt || t.goodsId)) {
+      const result = await context.step(
+        '只读核对原千牛草稿',
+        () => this.readDraftReceipt(t, shop),
+        'draft_list',
+      );
+      if (result) {
+        context.patch(
+          { status: 'succeeded', result, goodsId: result.goodsId, phase: '已核对千牛草稿箱' },
+          '仅读回原草稿，没有再次保存',
+        );
+        return;
+      }
+      throw new ExecutionError(
+        'save_uncertain',
+        '请到千牛草稿箱核对原商品，网页不会重复点击保存',
+        'readback',
+        true,
+      );
+    }
     const loginCheckOnly = t.loginCheckOnly === true;
     if (loginCheckOnly) {
       this.patch(t, { loginCheckOnly: undefined });
@@ -213,15 +258,15 @@ export class TaobaoAdapter {
     });
     if (loginCheckOnly) return;
 
-    // 保存过就不再写第二次；只核对原草稿。
+    // 保存过就不再写第二次；只核对原商品。
     if (t.saveAttemptedAt || t.goodsId) {
       if (!t.goodsId)
         throw new ExecutionError(
           'save_uncertain',
-          '任务已标记为提交过但缺少商品 ID，请人工核对草稿箱后再决定是否重跑',
+          '任务已标记为提交过但缺少商品 ID，请人工核对仓库后再决定是否重跑',
           'readback',
         );
-      await this.timed(t, '读回草稿', async () => await this.readback(t, t.goodsId!));
+      await this.timed(t, '核对仓库商品', async () => await this.readback(t, t.goodsId!));
       return;
     }
     if (restart && t.previousGoodsIds?.length)
@@ -239,8 +284,44 @@ export class TaobaoAdapter {
     );
 
     const publish = new TaobaoPublish(this.publishDeps());
-    const saved = await publish.run(t, shop);
-    await this.timed(t, '读回草稿', async () => await this.readback(t, saved.goodsId));
+    let saved;
+    try {
+      saved = await publish.run(t, shop);
+    } catch (error) {
+      if (!t.webDraftOnly || !t.saveAttemptedAt) throw error;
+      context.guard();
+      context.patch({}, '保存提示未确认，转为只读核对草稿箱，不再点击保存');
+    }
+    if (t.webDraftOnly) {
+      const result = await context.step(
+        '核对千牛草稿箱',
+        () => verifyTaobaoReceipt(this.bridge, t),
+        'draft_list',
+      );
+      if (result) {
+        this.bridge.confirmSavedWorkTab?.();
+        publish.confirmDraftAttributes();
+        this.patch(
+          t,
+          {
+            status: 'succeeded',
+            result,
+            goodsId: result.goodsId,
+            phase: '已核对千牛草稿箱',
+          },
+          '已从千牛草稿箱核对草稿 ' + result.goodsId + ' 的标题、编码、价格库存及图片，未发布',
+        );
+        return;
+      }
+      throw new ExecutionError(
+        'save_uncertain',
+        (saved ? '千牛已提示保存，' : '已尝试保存，') +
+          '尚未核对到唯一草稿编号。请保留原工作页，稍后只读核对原记录，勿重复保存。',
+        'readback',
+      );
+    }
+    if (!saved) throw new ExecutionError('save_uncertain', '仓库提交回执缺失', 'readback');
+    await this.timed(t, '核对仓库商品', async () => await this.readback(t, saved.goodsId));
   }
 
   /**
@@ -257,7 +338,7 @@ export class TaobaoAdapter {
     if (!t.goodsId) {
       if (t.error?.code === 'login_required' || t.checkpoint?.step === 'login')
         return { available: false, reason: '登录异常，请在店铺管理处重新登录并核对身份' };
-      return { available: false, reason: '任务尚未提交保存草稿，没有可读回的商品页' };
+      return { available: false, reason: '任务尚未提交，没有可读回的商品页' };
     }
     const facts = await this.bridge.eval<PageFacts>(
       `(() => {

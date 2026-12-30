@@ -15,7 +15,12 @@ import {
 import { exportProductWorkbook } from './workbook-export';
 import { saveImageBytes } from './importer';
 import { ExecutionError } from './execution';
-import { LOCAL_IMAGE_MAX_BYTES, MAIN_IMAGE_MAX_BYTES, newProduct } from '../src/domain';
+import {
+  LOCAL_IMAGE_MAX_BYTES,
+  MAIN_IMAGE_MAX_BYTES,
+  newProduct,
+  usesBrowserLogin,
+} from '../src/domain';
 import { auditImages } from '../src/product-checks';
 import { normalizePlatform } from '../src/platforms';
 import type { Asset, CollectionState, Product, Shop, ShopGoods } from '../src/types';
@@ -586,6 +591,9 @@ export class ShopCollector {
   private controller?: AbortController;
   private bridge = new BrowserBridge(ORIGIN + '/home/');
   private shop?: Shop;
+  disconnect() {
+    this.bridge.disconnect();
+  }
   get busy() {
     return !!this.controller;
   }
@@ -595,6 +603,7 @@ export class ShopCollector {
     private decrypt: (shop: Shop) => Promise<string>,
     private emit: (state: CollectionState) => void,
     private validShop: (shop: Shop) => boolean,
+    private pages?: import('./page-agent').PageAgent,
   ) {}
   private update(patch: Partial<CollectionState>) {
     this.state = { ...this.state, ...patch };
@@ -621,7 +630,7 @@ export class ShopCollector {
       this.decrypt,
       (e) => this.update({ message: e.name }),
       () => this.guard(),
-    ).run(shop, 'reuse');
+    ).run(shop, usesBrowserLogin(shop) ? 'check' : 'reuse');
   }
   private async selectSaleList() {
     const ref = await this.bridge.wait(
@@ -903,6 +912,8 @@ export class ShopCollector {
       // by PDD rather than through our session's navigate command.
       await this.bridge.call('network', { cmd: 'start' });
       await this.bridge.call('cdp', { method: 'Page.reload', params: {} });
+      let titleTried = false;
+      const start = Date.now();
       const facts = await this.bridge.wait(
         async () => {
           this.guard();
@@ -910,6 +921,32 @@ export class ShopCollector {
             `performance.timeOrigin !== ${editor.timeOrigin} && location.href === ${JSON.stringify(editor.url)} && (${readProductFacts.toString()})()`,
             6000,
           );
+          if (
+            f &&
+            !f.title &&
+            !titleTried &&
+            Date.now() - start >= 1400 &&
+            this.pages?.enabled('shop')
+          ) {
+            titleTried = true;
+            const title = await this.pages.readShop(
+              'pdd',
+              g.goodsId,
+              g.title,
+              this.bridge,
+              this.controller!.signal,
+              () => this.guard(),
+            );
+            if (title) {
+              const fresh = await this.bridge.eval<ReturnType<typeof readProductFacts>>(
+                `(${readProductFacts.toString()})()`,
+              );
+              if (fresh.url !== editor.url || (fresh.title && fresh.title !== title))
+                throw Error('拼多多页面或商品已改变，已停止采集');
+              this.update({ message: 'Agent 扩展脚本已核对原商品标题，正在读取规格' });
+              return { ...fresh, title };
+            }
+          }
           return f && f.title ? f : false;
         },
         15000,

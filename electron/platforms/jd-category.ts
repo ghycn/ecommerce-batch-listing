@@ -1,3 +1,4 @@
+import { categoryUnavailable, type CategoryRoute } from '../category-routing';
 import type { BrowserBridge } from '../browser-bridge';
 import { ExecutionError } from '../execution';
 
@@ -54,8 +55,92 @@ function chooseCategory(path: string[], index: number) {
   return 'next';
 }
 
-export async function selectJdCategory(bridge: BrowserBridge, category: string, brand: string) {
-  const path = jdCategorySegments(category);
+// 京麦近期类目与普通发品目录都来自当前已核对店铺。选择时按文本再次定位，防止列表重排。
+function categoryColumn(index: number, click?: string) {
+  const visible = (e: HTMLElement) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  const nodes = (selector: string) =>
+    [...document.querySelectorAll<HTMLElement>(selector)].filter(visible);
+  const column = nodes('.vc-category-column')[index];
+  const items = [
+    ...(column?.querySelectorAll<HTMLElement>('.vc-category-column__name') || []),
+  ].filter(
+    (node) =>
+      visible(node) && !node.closest('[aria-disabled=true],.is-disabled,.disabled,[disabled]'),
+  );
+  const names = items.map((node) => node.innerText.trim());
+  const selected = nodes('.productlaunch-category-active .productlaunch-category-item').map((e) =>
+    e.innerText.trim(),
+  );
+  const recent = nodes('.cat-recently-info')
+    .filter((e) => !e.closest('[aria-disabled=true],.is-disabled,.disabled,[disabled]'))
+    .map((e) => e.innerText.trim());
+  if (click !== undefined) {
+    const matches = items.filter((e, i) => names[i] === click);
+    if (matches.length === 1) matches[0].click();
+    else return null;
+  }
+  return { names, recent, selected };
+}
+
+async function autoJdCategory(bridge: BrowserBridge, route: CategoryRoute) {
+  const read = (i: number, click?: string) =>
+    bridge.eval<ReturnType<typeof categoryColumn>>(
+      '('.concat(
+        categoryColumn.toString(),
+        ')(',
+        String(i),
+        ',',
+        JSON.stringify(click) || 'undefined',
+        ')',
+      ),
+    );
+  const current = await bridge.eval<string>(
+    `document.querySelector('#category-name')?.innerText || ''`,
+  );
+  if (current) {
+    if (!(await route.choose([current]))) categoryUnavailable([current]);
+    return jdCategorySegments(current);
+  }
+  const initial = await read(0);
+  if (!initial) categoryUnavailable([]);
+  const recent = await route.choose(initial.recent);
+  if (recent) return jdCategorySegments(recent.path);
+  const picked: string[] = [];
+  for (let i = 0; i <= 6; i++) {
+    const row = await bridge.wait(
+      async () => {
+        const state = await read(i);
+        if (!state) return false;
+        const selected =
+          state.selected.length === picked.length &&
+          picked.length &&
+          picked.every((n, j) => state.selected[j] === n);
+        return selected || state.names.length ? state : false;
+      },
+      4000,
+      '京麦类目目录没有加载完成',
+    );
+    if (!row.names.length) {
+      if (!(await route.choose([picked.join(' > ')]))) categoryUnavailable(picked);
+      return picked;
+    }
+    const name = await route.next(row.names, picked);
+    if (!name || row.names.filter((n) => n === name).length !== 1 || !(await read(i, name)))
+      categoryUnavailable(row.names);
+    picked.push(name);
+  }
+  return categoryUnavailable(picked);
+}
+export async function selectJdCategory(
+  bridge: BrowserBridge,
+  category: string,
+  brand: string,
+  route?: CategoryRoute,
+) {
+  const path = route?.automatic
+    ? await autoJdCategory(bridge, route)
+    : jdCategorySegments(category);
   if (!path.length) throw new ExecutionError('invalid_product', '商品类目不能为空', 'edit_product');
   const inForm = `!!document.querySelector('${JD_TITLE_INPUT}')?.getClientRects().length`;
   if (!(await bridge.eval<boolean>(inForm))) {
@@ -147,5 +232,6 @@ export async function selectJdCategory(bridge: BrowserBridge, category: string, 
       `京麦表单类目「${actual || '未读到'}」与资料「${category}」不一致`,
       'inspect_form',
     );
+  route?.confirm(parts.join(' > '));
   return actual;
 }

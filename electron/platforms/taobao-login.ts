@@ -187,11 +187,20 @@ export class TaobaoLogin {
   /** 只读核对：不再提交账号密码，只判断当前登录结果并核对店铺身份。 */
   private async verify(shop: Shop) {
     let result: TaobaoLoginState;
+    const fromCollector = shop.browserProfile?.provider === 'order-collector';
     try {
       result = await this.poll(
-        (state) =>
-          state.trusted &&
-          (state.leftLogin || state.rejected || state.challenge || (state.loginPage && state.form)),
+        (state) => {
+          if (!state.trusted) return false;
+          if (state.rejected || state.challenge || (state.loginPage && state.form)) return true;
+          // 采集窗口新开千牛首页时，工作台域名会先于页头的店名出现。
+          return (
+            state.leftLogin &&
+            (!fromCollector ||
+              state.shopNames.length > 0 ||
+              matchesTaobaoIdentity(state.names, shop, state.shopNames))
+          );
+        },
         '登录结果尚未确认，请查看已连接的浏览器后核对登录状态',
         20000,
       );

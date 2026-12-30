@@ -1,3 +1,5 @@
+import { resolveDraftDelivery } from './draft-planning';
+import { DraftAssistance, withAssistance } from './draft-assistance';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withBridgeGate } from './browser-bridge';
@@ -49,11 +51,27 @@ export function resolveTimingStep(name: unknown, step?: TaskStep | null): TaskSt
     : undefined;
 }
 
-export function prepareTasks(
+type PrepareInput = { shopId: string; productIds: string[]; listingRule?: ShopListingRule | null };
+export function prepareTasks(store: Store, input: PrepareInput): string[] {
+  const tasks = buildTasks(store, input);
+  store.saveTasks(tasks);
+  return tasks.map((t) => t.id);
+}
+
+// 仅在登录核对结束后的同步建单阶段复用。预检时的快照不能跨越登录等待。
+type TaskCatalog = {
+  shops: ReadonlyMap<string, Shop>;
+  products: ReadonlyMap<string, Product>;
+  history: Task[];
+};
+export function buildTasks(
   store: Store,
-  input: { shopId: string; productIds: string[]; listingRule?: ShopListingRule | null },
-): string[] {
-  const shop = store.all<Shop>('shops').find((s) => s.id === input?.shopId);
+  input: PrepareInput,
+  webDraftOnly = false,
+  catalog?: TaskCatalog,
+): Task[] {
+  const byShop = catalog?.shops || new Map(store.all<Shop>('shops').map((shop) => [shop.id, shop]));
+  const shop = byShop.get(input?.shopId);
   if (!shop) throw new Error('店铺不存在，请先保存店铺资料');
   const platform = normalizePlatform(shop.platform);
   // 抖店只认 getSchema.context.shop_id 绑定；没有绑定就不允许建任务，避免把资料写进错店。
@@ -69,9 +87,10 @@ export function prepareTasks(
     new Set(input.productIds).size !== input.productIds.length
   )
     throw new Error('请选择有效商品');
-  const products = store.all<Product>('products');
-  const selected = input.productIds.map((id) => products.find((p) => p.id === id));
-  if (selected.some((p) => !p || problems(p, platform).length))
+  const products =
+    catalog?.products || new Map(store.all<Product>('products').map((p) => [p.id, p]));
+  const selected = input.productIds.map((id) => products.get(id));
+  if (selected.some((p) => !p || problems(p, platform, webDraftOnly).length))
     throw new Error('商品资料已变化，请先补充完整');
   // 资料模板必须与目标店铺平台一致：淘宝模板的资料不能投到拼多多店铺，反过来也一样。
   // 只有模板名明确写了别的平台才拦；没写平台的资料按目标店铺平台处理。
@@ -100,7 +119,7 @@ export function prepareTasks(
   // 商品绑定了店铺就只允许发到那一家：否则 A 店的参数会被提交进 B 店的草稿箱。
   for (const product of selected) {
     if (!product?.shopId) continue;
-    const bound = store.all<Shop>('shops').find((item) => item.id === product.shopId);
+    const bound = byShop.get(product.shopId);
     if (!bound) throw new Error(`商品「${product.code}」绑定的店铺已删除，请重新指定店铺后再执行`);
     if (bound.id !== shop.id)
       throw new Error(
@@ -108,7 +127,7 @@ export function prepareTasks(
       );
   }
   assertNoActiveTask(
-    store.all<Task>('tasks'),
+    catalog?.history ?? store.all<Task>('tasks'),
     shop.id,
     selected.map((p) => p!.code),
   );
@@ -150,6 +169,9 @@ export function prepareTasks(
         updatedAt: shop.updatedAt,
         platform,
         ...(shop.douyinShopId ? { douyinShopId: shop.douyinShopId } : {}),
+        ...(shop.platform === 'pdd' && shop.mallId && shop.userId
+          ? { mallId: shop.mallId, userId: shop.userId }
+          : {}),
       },
       revision: 0,
       code: snapshot.code,
@@ -167,8 +189,7 @@ export function prepareTasks(
       backendChecks: initialChecks(),
     };
   });
-  store.saveTasks(tasks);
-  return tasks.map((t) => t.id);
+  return tasks;
 }
 
 export const DEFAULT_MAX_CONCURRENT_SHOPS = 3;
@@ -189,7 +210,9 @@ export function channelKeyForShop(shop?: Pick<Shop, 'browserProfile'>): string {
   const profile = shop?.browserProfile;
   if (
     profile?.profileId &&
-    (profile.provider === 'bitbrowser' || profile.provider === 'order-collector')
+    (profile.provider === 'bitbrowser' ||
+      profile.provider === 'order-collector' ||
+      profile.provider === 'pdd-local')
   ) {
     return `${profile.provider}:${profile.profileId}`;
   }
@@ -199,8 +222,7 @@ export function channelKeyForShop(shop?: Pick<Shop, 'browserProfile'>): string {
 type LaneState = {
   laneKey: string;
   shopId: string;
-  stopping: boolean;
-  taskIds: Set<string>;
+  cancellation: AbortController;
 };
 
 type QueuedLane = {
@@ -217,7 +239,9 @@ export class TaskRunner {
     return this.lanes.size > 0 || this.waitingQueue.length > 0;
   }
   get isStopping() {
-    return this.lanes.size > 0 && [...this.lanes.values()].every((l) => l.stopping);
+    return (
+      this.lanes.size > 0 && [...this.lanes.values()].every((l) => l.cancellation.signal.aborted)
+    );
   }
   get activeShopIds(): string[] {
     return [
@@ -243,8 +267,9 @@ export class TaskRunner {
     /** 按店铺当前平台与隔离环境取适配器；平台选择器不进入任务调度模块。 */
     private adapterFor: (shop: Shop) => PlatformAdapter,
     private onFatal: (error: unknown) => void = () => {},
-    private onStopped: (id: string, remaining: string[]) => Promise<void> = async () => {},
+    private onStopped?: (task: Task, shop: Shop, signal: AbortSignal) => Promise<boolean | void>,
     private maxConcurrency: () => number = () => DEFAULT_MAX_CONCURRENT_SHOPS,
+    private pages?: import('./page-agent').PageAgent,
   ) {}
   private task(id: string) {
     const t = this.store.all<Task>('tasks').find((t) => t.id === id);
@@ -286,7 +311,13 @@ export class TaskRunner {
   start(ids: string[], restart = false) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 200 || new Set(ids).size !== ids.length)
       throw new Error('任务选择不正确');
-    const tasks = ids.map((id) => this.task(id));
+    const active = new Map(this.store.all<Task>('tasks').map((t) => [t.id, t]));
+    const tasks = ids.map((id) => {
+      const task = active.get(id);
+      if (!task) throw Error('任务不存在');
+      if (task.clearedAt) throw Error('该记录已清理，请先在“已清理”中恢复');
+      return task;
+    });
     const savedShops = this.store.all<Shop>('shops');
     const shopById = new Map(savedShops.map((s) => [s.id, s]));
     const groups = new Map<string, Task[]>();
@@ -346,8 +377,7 @@ export class TaskRunner {
       const lane: LaneState = {
         laneKey: entry.laneKey,
         shopId: entry.shopId,
-        stopping: false,
-        taskIds: new Set(entry.tasks.map((t) => t.id)),
+        cancellation: new AbortController(),
       };
       this.lanes.set(lane.laneKey, lane);
       const staggerMs =
@@ -358,21 +388,15 @@ export class TaskRunner {
   }
   private async runLane(lane: LaneState, tasks: Task[], restart: boolean, staggerMs: number) {
     try {
-      if (staggerMs > 0 && !lane.stopping) {
+      if (staggerMs > 0 && !lane.cancellation.signal.aborted) {
         await new Promise<void>((resolve) => setTimeout(resolve, staggerMs));
       }
-      const stoppedId = await this.batch(tasks, restart, lane);
+      await this.batch(tasks, restart, lane);
       this.lanes.delete(lane.laneKey);
       this.pump();
-      if (stoppedId && !lane.stopping) {
-        await this.onStopped(
-          stoppedId,
-          tasks.slice(tasks.findIndex((t) => t.id === stoppedId) + 1).map((t) => t.id),
-        );
-      }
     } catch (error) {
       this.lanes.delete(lane.laneKey);
-      lane.stopping = true;
+      lane.cancellation.abort();
       this.pump();
       this.onFatal(error);
     }
@@ -381,13 +405,13 @@ export class TaskRunner {
     if (shopId) {
       this.waitingQueue = this.waitingQueue.filter((q) => q.shopId !== shopId);
       for (const lane of this.lanes.values()) {
-        if (lane.shopId === shopId) lane.stopping = true;
+        if (lane.shopId === shopId) lane.cancellation.abort();
       }
       return;
     }
     this.waitingQueue = [];
     for (const lane of this.lanes.values()) {
-      lane.stopping = true;
+      lane.cancellation.abort();
     }
   }
   clearRecords(ids: string[], cleared: boolean) {
@@ -422,6 +446,9 @@ export class TaskRunner {
           updatedAt: shop.updatedAt,
           platform,
           ...(shop.douyinShopId ? { douyinShopId: shop.douyinShopId } : {}),
+          ...(shop.platform === 'pdd' && shop.mallId && shop.userId
+            ? { mallId: shop.mallId, userId: shop.userId }
+            : {}),
         },
         error: undefined,
       },
@@ -436,20 +463,37 @@ export class TaskRunner {
       .all<Task['productSnapshot']>('products')
       .find((p) => p.id === t.productSnapshot.id);
     if (!product) throw new Error('原商品资料已不存在');
-    const issues = problems(product, t.platform);
-    if (issues.length) throw new Error(issues.join('；'));
-    assertNoActiveTask(this.store.all<Task>('tasks'), t.shopId, [product.code], t.id);
     const shop = this.store.all<Shop>('shops').find((s) => s.id === t.shopId);
+    const history = this.store.all<Task>('tasks');
+    const resolved =
+      t.webDraftOnly && t.draftDefaults && shop
+        ? resolveDraftDelivery(product, shop, history)
+        : { product, defaults: undefined };
+    if (
+      resolved.defaults &&
+      ((resolved.defaults.origin && resolved.defaults.origin !== t.draftDefaults?.origin) ||
+        (resolved.defaults.freight && resolved.defaults.freight !== t.draftDefaults?.freight))
+    )
+      throw Error('本店物流设置已变化，请明确填写原任务的发货地和运费模板');
+    const issues = problems(resolved.product, t.platform, t.webDraftOnly);
+    if (issues.length) throw new Error(issues.join('；'));
+    assertNoActiveTask(history, t.shopId, [product.code], t.id);
     const effectiveRule = t.listingRule ?? shop?.listingRule;
     const { product: snapshot, summary } = shop
-      ? applyShopListingRule(product, { ...shop, listingRule: effectiveRule }, t.platform)
+      ? applyShopListingRule(resolved.product, { ...shop, listingRule: effectiveRule }, t.platform)
       : { product: structuredClone(product), summary: '' };
+    if (t.webWarehouseOnly && t.platform === 'jd' && snapshot.jd)
+      snapshot.jd.shelfTime = '放入待售';
     this.patch(
       t,
       {
         productSnapshot: snapshot,
         code: snapshot.code,
         title: snapshot.title,
+        draftDefaults: resolved.defaults,
+        categoryMatch: undefined,
+        draftAttributes: undefined,
+        taobaoDraftCategory: undefined,
         backendChecks: initialChecks(),
         error: t.goodsId
           ? {
@@ -653,6 +697,9 @@ export class TaskRunner {
             updatedAt: shop.updatedAt,
             platform,
             ...(shop.douyinShopId ? { douyinShopId: shop.douyinShopId } : {}),
+            ...(shop.platform === 'pdd' && shop.mallId && shop.userId
+              ? { mallId: shop.mallId, userId: shop.userId }
+              : {}),
           },
         },
         '旧任务已补录店铺身份，执行时仍核对后台实际身份',
@@ -660,7 +707,7 @@ export class TaskRunner {
     }
     if (!t.platform) this.patch(t, { platform });
     if (t.saveAttemptedAt) return shop;
-    const issues = problems(t.productSnapshot, platform);
+    const issues = problems(t.productSnapshot, platform, t.webDraftOnly);
     // 天猫发品表单没有独立的「运费模板」字段，填了也不写进后台。
     // 这个必填校验必须按平台分支，否则淘宝任务在任何页面动作之前就被拦下。
     if (requiresFreightTemplate(platform) && !t.productSnapshot.freight)
@@ -699,13 +746,22 @@ export class TaskRunner {
     }
     return shop;
   }
-  private async batch(tasks: Task[], restart: boolean, lane?: LaneState) {
+  private async batch(
+    tasks: Task[],
+    restart: boolean,
+    lane?: LaneState,
+    allowRecovery = true,
+    resumedAssistance?: DraftAssistance,
+  ): Promise<void> {
     let connected = false;
-    let stoppedId: string | undefined;
-    const isStopped = () => (lane ? lane.stopping : this.isStopping);
+
+    const isStopped = () => (lane ? lane.cancellation.signal.aborted : this.isStopping);
     for (const t of tasks) {
       if (isStopped()) break;
       const start = performance.now();
+      const assistance = t.webDraftOnly
+        ? (resumedAssistance ?? new DraftAssistance(lane?.cancellation.signal))
+        : undefined;
       this.patch(
         t,
         {
@@ -715,7 +771,14 @@ export class TaskRunner {
           attempt: (t.attempt || 0) + 1,
           runElapsedMs: undefined,
           error: undefined,
-          backendChecks: initialChecks(),
+          ...(t.webDraftOnly && t.saveAttemptedAt
+            ? {}
+            : {
+                backendChecks: initialChecks(),
+                categoryMatch: undefined,
+                draftAttributes: undefined,
+                taobaoDraftCategory: undefined,
+              }),
         },
         '开始执行原任务',
       );
@@ -739,15 +802,59 @@ export class TaskRunner {
             throw new ExecutionError('paused', '执行已暂停，可继续原任务', 'inspect_form');
         },
       };
+      const pages = this.pages;
+      if (pages && lane && t.platform === 'taobao' && t.webDraftOnly) {
+        context.locateTaobaoField = async (field, bridge) => {
+          context.guard();
+          const ok = await pages.fillTaobao(
+            t,
+            field,
+            bridge,
+            lane.cancellation.signal,
+            context.guard,
+          );
+          context.guard();
+          if (ok)
+            context.patch(
+              {},
+              '页面扩展脚本已定位并核对千牛' + (field === 'title' ? '标题' : '商家编码'),
+            );
+          return ok;
+        };
+      }
+      if (pages && lane && t.platform === 'jd') {
+        context.locateJdField = async (field, bridge) => {
+          context.guard();
+          const ok = await pages.fillJd(t, field, bridge, lane.cancellation.signal, context.guard);
+          context.guard();
+          if (ok)
+            context.patch(
+              {},
+              '页面扩展脚本已定位并核对京麦' + (field === 'title' ? '标题' : '货号'),
+            );
+          return ok;
+        };
+      }
       let watchdog: ReturnType<typeof setTimeout> | undefined;
+      let shop: Shop | undefined;
+      let stopped = false;
       try {
         this.normalizeSnapshot(t);
-        const shop = this.preflight(t);
+        const target = this.preflight(t);
+        if (lane && (target.id !== lane.shopId || channelKeyForShop(target) !== lane.laneKey))
+          throw new ExecutionError(
+            'shop_changed',
+            '任务的浏览器窗口已改变，请核对店铺',
+            'confirm_shop',
+          );
+        shop = target;
         // 看门狗：适配器里任何一个没有超时的 await 都可能把任务挂成“永远进行中”，
         // 用户看到的只是转圈。超过 10 分钟强制收尾，并明确告诉人去哪看。
         await Promise.race([
-          withBridgeGate(context.guard, () =>
-            this.adapterFor(shop).execute(t, shop, context, connected, restart),
+          withAssistance(assistance, () =>
+            withBridgeGate(context.guard, () =>
+              this.adapterFor(target).execute(t, target, context, connected, restart),
+            ),
           ),
           new Promise((_, reject) => {
             watchdog = setTimeout(() => {
@@ -793,19 +900,50 @@ export class TaskRunner {
           message,
         );
         if (failure.details) this.patch(t, {}, `规格诊断记录：${JSON.stringify(failure.details)}`);
-        if (failure.stopBatch) {
-          stoppedId = t.id;
-          break;
-        }
+        stopped = failure.stopBatch;
       } finally {
         if (watchdog) clearTimeout(watchdog);
         finished = true;
         this.patch(t, {
           completedAt: new Date().toISOString(),
           runElapsedMs: Math.round(performance.now() - start),
+          ...(assistance ? { draftAssistance: assistance.snapshot() } : {}),
         });
       }
+      if (!stopped) continue;
+      // 保留原窗口及并发名额，直到诊断和一次恢复都结束。暂停时丢弃迟到的结果。
+      const recover = this.onStopped;
+      if (!allowRecovery || !lane || !shop || !recover || isStopped()) return;
+      const { signal } = lane.cancellation;
+      const failedShop = shop;
+      const before = assistance?.snapshot().requests;
+      const resume = await withAssistance(assistance, () =>
+        withBridgeGate(
+          () => signal.throwIfAborted(),
+          () => recover(t, failedShop, signal),
+        ),
+      );
+      if (assistance && assistance.snapshot().requests !== before) {
+        const latest = this.task(t.id);
+        this.patch(latest, { draftAssistance: assistance.snapshot() });
+      }
+      if (!resume || isStopped()) return;
+      // 重新加载 Agent 写入的上传清单、登录核对标记和保存状态，绝不继承「重新填写」。
+      const retry = this.task(t.id);
+      if (
+        retry.shopId !== lane.shopId ||
+        retry.attempt !== t.attempt ||
+        retry.status !== t.status ||
+        retry.goodsId !== t.goodsId ||
+        retry.saveAttemptedAt !== t.saveAttemptedAt ||
+        !retry.agentDiagnosis?.automaticAction ||
+        retry.autoRecoveryCount !== 1
+      )
+        return;
+      await this.batch([retry], false, lane, false, assistance);
+      if (!isStopped()) this.pages?.recordRecovery(t, retry);
+      if (retry.status !== 'succeeded' || isStopped()) return;
+      connected = true;
     }
-    return stoppedId;
   }
 }

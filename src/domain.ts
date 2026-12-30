@@ -1,4 +1,5 @@
 import type { Asset, ImageTarget, Product, Shop, Sku } from './types';
+import { autoCategory } from './category-match';
 import { RIM_OPTIONS } from './pdd-rim';
 import type { PlatformId } from './platforms';
 export const uid = () => crypto.randomUUID();
@@ -6,14 +7,17 @@ export const uid = () => crypto.randomUUID();
 export const TAOBAO_TEMPLATE_FORMAT = '淘宝运营模板 v4';
 export const isTaobaoProduct = (p: Product) => p.templateFormat === TAOBAO_TEMPLATE_FORMAT;
 export const DOUYIN_TEMPLATE_FORMAT = '抖店运营模板 v3';
-export const isDouyinProduct = (p: Product) =>
-  p.templateFormat === DOUYIN_TEMPLATE_FORMAT || p.source?.startsWith('抖店采集：');
-/** 京东模板的 templateFormat 标记；导入器、校验与导出都按它分支。 */
 export const JD_TEMPLATE_FORMAT = '京东运营模板 v1';
+// 旧采集记录可能只有来源。运营明确切换过平台后以当前模板为准。
+const useCollectedPlatform = (p: Product) =>
+  !isStructuredProduct(p) && p.templateFormat !== 'jd-v1';
+export const isDouyinProduct = (p: Product) =>
+  p.templateFormat === DOUYIN_TEMPLATE_FORMAT ||
+  (useCollectedPlatform(p) && p.source?.startsWith('抖店采集：'));
 export const isJdProduct = (p: Product) =>
   p.templateFormat === JD_TEMPLATE_FORMAT ||
   p.templateFormat === 'jd-v1' ||
-  p.source?.startsWith('京东采集：');
+  (useCollectedPlatform(p) && p.source?.startsWith('京东采集：'));
 
 export const DOUYIN_SALE_FIELDS = {
   发货模式: 'presell_type',
@@ -102,10 +106,22 @@ export function linkTarget(p: Product): PlatformId {
   return isTaobaoProduct(p) ? 'taobao' : isDouyinProduct(p) ? 'douyin' : 'pdd';
 }
 export function usesBrowserLogin(shop: Shop) {
+  if (shop.browserProfile?.provider === 'pdd-local')
+    return (
+      shop.loginMode === 'browser' &&
+      shop.platform === 'pdd' &&
+      shop.id === shop.browserProfile.profileId &&
+      /^localpdd:[a-f0-9]{64}$/.test(shop.id) &&
+      !shop.browserProfile.apiUrl
+    );
+
   if (shop.browserProfile?.provider === 'order-collector')
     return (
       shop.loginMode === 'browser' &&
-      (shop.platform === 'taobao' || shop.platform === 'douyin' || shop.platform === 'jd') &&
+      (shop.platform === 'taobao' ||
+        shop.platform === 'douyin' ||
+        shop.platform === 'jd' ||
+        shop.platform === 'pdd') &&
       /^order:[a-f0-9]{64}$/.test(shop.browserProfile.profileId)
     );
   return (
@@ -215,15 +231,23 @@ export function newProduct(code = '', title = ''): Product {
  * 商品资料完整度检查。`platform` 目前只用来放宽抖店的属性白名单：
  * 抖店类目属性由 schema 决定，不像拼多多那几项固定中文名。
  */
-export function problems(p: Product, platform?: PlatformId): string[] {
+export function problems(
+  p: Product,
+  platform?: PlatformId,
+  webDraftOnly = false,
+  beforeShop = false,
+): string[] {
+  const checkDeliveryAtShop = beforeShop && webDraftOnly && !!p.transfer;
   const out: string[] = [];
   const taobao = isTaobaoProduct(p);
   const douyin = platform === 'douyin' || (platform === undefined && isDouyinProduct(p));
+  if (webDraftOnly && p.transfer?.review?.length) out.push(...p.transfer.review);
   if (isLinkProduct(p)) {
     const target = linkTarget(p);
     if (platform && platform !== target)
       out.push('商品模板与目标店铺平台不同，请返回采集结果重新选择上架平台');
-    if (requiresFreightTemplate(target) && !p.freight.trim()) out.push('请填写目标店铺的运费模板');
+    if (!checkDeliveryAtShop && requiresFreightTemplate(target) && !p.freight.trim())
+      out.push('请填写目标店铺的运费模板');
     if (target === 'taobao' && p.taobao?.shelfTime !== '放入仓库')
       out.push('采集到淘宝的商品须选择放入仓库');
   }
@@ -241,7 +265,8 @@ export function problems(p: Product, platform?: PlatformId): string[] {
           ['shipping', '发货承诺'],
         ] as const)),
   ] as const)
-    if (!p[key].trim()) out.push(`请补充${label}`);
+    if (!p[key].trim() && !(key === 'category' && webDraftOnly && autoCategory(p)))
+      out.push(`请补充${label}`);
   if ([...p.title].reduce((n, c) => n + (c.charCodeAt(0) > 127 ? 2 : 1), 0) > 60)
     out.push('商品标题最多 60 字符，汉字按 2 字符计');
   if (!p.skus.length) out.push('请补充商品规格');
@@ -349,7 +374,7 @@ export function problems(p: Product, platform?: PlatformId): string[] {
   for (const [key, label, max] of taobao
     ? ([
         ['main', '主图', 5],
-        ['detail', '详情图', 20],
+        ['detail', '详情图', webDraftOnly ? 50 : 20],
         ['threeToFour', '3:4主图', 5],
         ['whiteBg', '白底图', 1],
         ['usp', '卖点图', 1],
@@ -388,9 +413,17 @@ export function problems(p: Product, platform?: PlatformId): string[] {
       }
     }
   // 淘宝发品专有设置：这几项在天猫后台都是必填或半必填，模板里就要拦住。
-  if (p.taobao) {
+  if (p.taobao && !jd) {
     const t = p.taobao;
-    if (!t.originProvince.trim() || !t.originCity.trim())
+    if (
+      (!t.originProvince.trim() || !t.originCity.trim()) &&
+      !(
+        checkDeliveryAtShop &&
+        t.extractWay === '邮寄' &&
+        !t.originProvince.trim() &&
+        !t.originCity.trim()
+      )
+    )
       out.push('淘宝发货地必须填到「省 / 市」两级，少一级后台会报「必填项未填」');
     if (!['邮寄', '电子交易凭证'].includes(t.extractWay))
       out.push('提取方式请选择邮寄或电子交易凭证');
@@ -404,7 +437,7 @@ export function problems(p: Product, platform?: PlatformId): string[] {
       out.push('返点比例须为 0.5% 至 1.5%，且是 0.5 的整数倍');
   }
   // 京东发品专有设置校验
-  if (p.jd) {
+  if (p.jd && jd) {
     const j = p.jd;
     if (j.deliveryTime && !['24小时', '48小时', '72小时'].includes(j.deliveryTime))
       out.push('京东发货时效请选择 24小时、48小时或 72小时');

@@ -191,7 +191,7 @@ const shopIdentityJson = (shop: Pick<Shop, 'name' | 'account' | 'mallId' | 'user
     userId: shop.userId,
   });
 export class PddAdapter {
-  private bridge = new BrowserBridge('https://mms.pinduoduo.com/home/');
+  private bridge: BrowserBridge;
   private context!: ExecutionContext;
   private task!: Task;
   private captureSavedStock = false;
@@ -201,7 +201,10 @@ export class PddAdapter {
     private directory: string,
     private decrypt: (shop: Shop) => Promise<string>,
     private categoryAgent?: CategoryAttributeAgent,
-  ) {}
+    local?: import('../web-pdd-local').LocalPddPort,
+  ) {
+    this.bridge = new BrowserBridge('https://mms.pinduoduo.com/home/', [], undefined, local);
+  }
 
   async probeCategorySchema(shop: Shop, category: string) {
     await this.bridge.connect(shop.browserProfile);
@@ -515,6 +518,12 @@ export class PddAdapter {
       12000,
       '后台登录身份尚未加载，请稍后继续',
     );
+    if (
+      (shop.browserProfile?.provider === 'order-collector' ||
+        shop.browserProfile?.provider === 'pdd-local') &&
+      pddAnchorVerdict(state.anchor, shop) !== 'bound'
+    )
+      throw new NeedsUser('拼多多店铺和操作员编号无法核对，已停止写入');
     if (pddAnchorVerdict(state.anchor, shop) === 'mismatch')
       throw new NeedsUser('后台登录的店铺或子账号与店铺管理中保存的后台绑定不一致，请核对后继续');
     if (!matchesPddIdentity(state.names, shop) && pddAnchorVerdict(state.anchor, shop) !== 'bound')
@@ -646,7 +655,11 @@ export class PddAdapter {
     mode: 'relogin' | 'check',
     onEvent: (event: ShopLoginEvent) => void,
   ): Promise<PddAnchor | undefined> {
-    if (mode === 'relogin') {
+    if (
+      mode === 'relogin' ||
+      shop.browserProfile?.provider === 'order-collector' ||
+      shop.browserProfile?.provider === 'pdd-local'
+    ) {
       const startedAt = new Date().toISOString(),
         start = performance.now();
       onEvent({ name: '连接浏览器并打开后台', startedAt, status: 'running' });
@@ -669,7 +682,13 @@ export class PddAdapter {
       }
     }
     const login = new PddLogin(this.bridge, this.decrypt, onEvent);
-    await login.run(shop, mode);
+    await login.run(
+      shop,
+      shop.browserProfile?.provider === 'order-collector' ||
+        shop.browserProfile?.provider === 'pdd-local'
+        ? 'check'
+        : mode,
+    );
     // 核对通过后把后台身份编号交回主进程，由她决定是否写进店铺绑定。
     return login.anchor;
   }
@@ -682,7 +701,14 @@ export class PddAdapter {
         if (event.status === 'running') this.patch(t, { phase: event.name }, event.name);
       },
       () => this.guard(),
-    ).run(shop, checkOnly ? 'check' : 'reuse');
+    ).run(
+      shop,
+      checkOnly ||
+        shop.browserProfile?.provider === 'order-collector' ||
+        shop.browserProfile?.provider === 'pdd-local'
+        ? 'check'
+        : 'reuse',
+    );
     this.check('identity', true, shopIdentityMessage(shop));
   }
   private async selectCategory(category: string) {
@@ -833,6 +859,7 @@ export class PddAdapter {
         if (
           error instanceof ExecutionError &&
           error.code === 'unsupported_category_spec' &&
+          !t.webDraftOnly &&
           !t.saveAttemptedAt
         ) {
           this.patch(
